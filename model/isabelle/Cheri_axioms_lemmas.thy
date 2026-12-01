@@ -4,7 +4,7 @@ begin
 
 locale Capability_ISA = Capabilities CC
   for CC :: "'cap Capability_class" +
-  fixes ISA :: "('cap, 'regval, 'instr, 'e) isa"
+  fixes ISA :: "('cap, 'abort, 'barrier, 'cache_op, 'fault, 'tlb_op, 'tstart, 'tend, 'mem_acc, 'pa::len, 'addr_space, 'regval, 'instr, 'e) isa"
     and initial_caps :: "'cap set"
 
 abbreviation "instr_trace instr t \<equiv> \<lparr>trace = t, trace_kind = Instr_Trace instr\<rparr>"
@@ -104,29 +104,31 @@ lemma nth_append_left:
 context Capability_ISA
 begin
 
-lemma writes_mem_cap_SomeE[elim!]:
-  assumes "writes_mem_cap CC e = Some (addr, sz, c)"
-  obtains wk bytes r where "e = E_write_memt wk addr sz bytes B1 r" and
-    "cap_of_mem_bytes_method CC bytes B1 = Some c" and "is_tagged_method CC c"
-  using assms
-  by (cases e) (auto simp: writes_mem_cap_def bind_eq_Some_conv split: if_splits)
-
 lemma writes_mem_cap_Some_iff:
   "writes_mem_cap CC e = Some (addr, sz, c) \<longleftrightarrow>
-   (\<exists>wk bytes r. e = E_write_memt wk addr sz bytes B1 r \<and> cap_of_mem_bytes_method CC bytes B1 = Some c \<and> is_tagged_method CC c)"
-  by (cases e) (auto simp: writes_mem_cap_def bind_eq_Some_conv)
+   (\<exists>bytes. writes_mem_val e = Some (addr, sz, bytes, B1) \<and> cap_of_mem_bytes_method CC bytes B1 = Some c \<and> is_tagged_method CC c)"
+  by (auto simp: writes_mem_cap_def bind_eq_Some_conv split: if_splits)
+     (metis is_tagged_cap_of_mem_bytes)
 
-lemma reads_mem_cap_SomeE[elim!]:
-  assumes "reads_mem_cap CC e = Some (addr, sz, c)"
-  obtains wk bytes r where "e = E_read_memt wk addr sz (bytes, B1)" and
+lemma writes_mem_cap_SomeE[elim!]:
+  assumes "writes_mem_cap CC e = Some (addr, sz, c)"
+  obtains bytes where "writes_mem_val e = Some (addr, sz, bytes, B1)" and
     "cap_of_mem_bytes_method CC bytes B1 = Some c" and "is_tagged_method CC c"
   using assms
-  by (cases e) (auto simp: reads_mem_cap_def bind_eq_Some_conv split: if_splits)
+  by (auto simp: writes_mem_cap_Some_iff)
 
 lemma reads_mem_cap_Some_iff:
   "reads_mem_cap CC e = Some (addr, sz, c) \<longleftrightarrow>
-   (\<exists>wk bytes. e = E_read_memt wk addr sz (bytes, B1) \<and> cap_of_mem_bytes_method CC bytes B1 = Some c \<and> is_tagged_method CC c)"
-  by (cases e; fastforce simp: reads_mem_cap_def bind_eq_Some_conv)
+   (\<exists>bytes. reads_mem_val e = Some (addr, sz, bytes, B1) \<and> cap_of_mem_bytes_method CC bytes B1 = Some c \<and> is_tagged_method CC c)"
+  by (auto simp: reads_mem_cap_def bind_eq_Some_conv split: if_splits)
+     (metis is_tagged_cap_of_mem_bytes)
+
+lemma reads_mem_cap_SomeE[elim!]:
+  assumes "reads_mem_cap CC e = Some (addr, sz, c)"
+  obtains bytes where "reads_mem_val e = Some (addr, sz, bytes, B1)" and
+    "cap_of_mem_bytes_method CC bytes B1 = Some c" and "is_tagged_method CC c"
+  using assms
+  by (auto simp: reads_mem_cap_Some_iff)
 
 lemma available_reg_capsE:
   assumes "c \<in> available_reg_caps CC ISA i t"
@@ -140,12 +142,11 @@ lemma available_reg_capsE:
 
 lemma accessed_mem_caps_at_idxE:
   assumes "(paddr, c) \<in> accessed_mem_caps_at_idx CC ISA i t"
-  obtains wk bytes j sz where "trace t ! j = E_read_memt wk paddr sz (bytes, B1)"
+  obtains j where "reads_mem_cap CC (trace t ! j) = Some (paddr, tag_granule ISA, c)"
     and "\<not>is_translation_event ISA (trace t ! j)"
-    and "cap_of_mem_bytes_method CC bytes B1 = Some c"
     and "j < i" and "j < length (trace t)" and "is_tagged_method CC c"
   using assms
-  by (induction i) (auto split: option.splits if_splits)
+  by (induction i; auto simp: reads_mem_cap_Some_iff split: option.splits if_splits; blast)
 
 lemma available_mem_caps_accessed_mem_caps_at_idx:
   "available_mem_caps CC ISA i t = snd ` accessed_mem_caps_at_idx CC ISA i t"
@@ -153,12 +154,15 @@ lemma available_mem_caps_accessed_mem_caps_at_idx:
 
 lemma available_mem_capsE:
   assumes "c \<in> available_mem_caps CC ISA i t"
-  obtains wk paddr bytes j sz where "trace t ! j = E_read_memt wk paddr sz (bytes, B1)"
+  obtains paddr j where "reads_mem_cap CC (trace t ! j) = Some (paddr, tag_granule ISA, c)"
     and "\<not>is_translation_event ISA (trace t ! j)"
-    and "cap_of_mem_bytes_method CC bytes B1 = Some c"
     and "j < i" and "j < length (trace t)" and "is_tagged_method CC c"
-  using assms[unfolded available_mem_caps_def]
-  by (auto elim: accessed_mem_caps_at_idxE)
+proof -
+  obtain addr where "(addr, c) \<in> accessed_mem_caps_at_idx CC ISA i t"
+    using assms by (auto simp: available_mem_caps_def)
+  then show thesis
+    by (elim accessed_mem_caps_at_idxE) (rule that)
+qed
 
 lemma available_caps_cases:
   assumes "c \<in> available_caps CC ISA i t"
@@ -167,14 +171,24 @@ lemma available_caps_cases:
     and "j < length (trace t)" and "j < i"
     and "r \<in> PCC ISA \<or> r \<in> IDC ISA \<longrightarrow> \<not>cap_reg_written_before_idx CC ISA j r t"
     and "r \<in> read_privileged_regs ISA \<longrightarrow> system_access_permitted_before_idx CC ISA j t"
-  | (Mem) wk paddr bytes j sz where "trace t ! j = E_read_memt wk paddr sz (bytes, B1)"
+  | (Mem) paddr j where "reads_mem_cap CC (trace t ! j) = Some (paddr, tag_granule ISA, c)"
     and "\<not>is_translation_event ISA (trace t ! j)"
-    and "cap_of_mem_bytes_method CC bytes B1 = Some c"
     and "j < i" and "j < length (trace t)" and "is_tagged_method CC c"
     and "trace_uses_mem_caps ISA t" and "trace_invokes_indirect_caps ISA t = {}"
-  using assms
-  unfolding available_caps_def
-  by (fastforce split: if_splits elim: available_reg_capsE available_mem_capsE)
+proof -
+  consider "c \<in> available_reg_caps CC ISA i t"
+    | "c \<in> available_mem_caps CC ISA i t" and "trace_uses_mem_caps ISA t"
+      and "trace_invokes_indirect_caps ISA t = {}"
+    using assms unfolding available_caps_def by (auto split: if_splits)
+  then show thesis
+  proof cases
+    case 1
+    then show ?thesis by (elim available_reg_capsE) (rule Reg)
+  next
+    case 2
+    from 2(1) show ?thesis by (elim available_mem_capsE) (rule Mem; use 2 in simp)
+  qed
+qed
 
 lemma cap_reg_written_before_idx_0_False[simp]:
   "cap_reg_written_before_idx CC ISA 0 r t \<longleftrightarrow> False"
@@ -186,12 +200,12 @@ lemma cap_reg_written_before_idx_Suc_iff[simp]:
     (\<exists>v c. i < length (trace t) \<and> trace t ! i = E_write_reg r v \<and> c \<in> caps_of_regval ISA v \<and> is_tagged_method CC c))"
   by (fastforce simp: cap_reg_written_before_idx_def less_Suc_eq)
 
-definition accessible_regs_at_idx :: "nat \<Rightarrow> ('regval, 'instr) isa_trace \<Rightarrow> register_name set" where
+definition accessible_regs_at_idx :: "nat \<Rightarrow> ('abort, 'barrier, 'cache_op, 'fault, 'tlb_op, 'tstart, 'tend, 'mem_acc, 'pa, 'addr_space, 'regval, 'instr) isa_trace \<Rightarrow> register_name set" where
   "accessible_regs_at_idx i t =
      {r. (r \<in> PCC ISA \<or> r \<in> IDC ISA \<longrightarrow> \<not>cap_reg_written_before_idx CC ISA i r t) \<and>
          (r \<in> read_privileged_regs ISA \<longrightarrow> system_access_permitted_before_idx CC ISA i t)}"
 
-fun accessed_reg_caps_of_ev :: "register_name set \<Rightarrow> 'regval event \<Rightarrow> 'cap set" where
+fun accessed_reg_caps_of_ev :: "register_name set \<Rightarrow> ('abort, 'barrier, 'cache_op, 'fault, 'tlb_op, 'tstart, 'tend, 'mem_acc, 'pa word, 'addr_space, 'regval) event \<Rightarrow> 'cap set" where
   "accessed_reg_caps_of_ev regs (E_read_reg r v) =
      {c. r \<in> regs \<and> c \<in> caps_of_regval ISA v \<and> is_tagged_method CC c}"
 | "accessed_reg_caps_of_ev regs _ = {}"
@@ -203,34 +217,33 @@ lemma member_accessed_reg_caps_of_evE[elim!]:
   using assms
   by (cases e) auto
 
-fun mem_cap_loads_of_ev :: "'regval event \<Rightarrow> (nat * 'cap) set" where
-  "mem_cap_loads_of_ev (E_read_memt rk addr sz val) =
-     (case cap_of_mem_bytes_method CC (fst val) (snd val) of
-        Some c \<Rightarrow>
-         if is_tagged_method CC c \<and> \<not>is_translation_event ISA (E_read_memt rk addr sz val) \<and> sz = tag_granule ISA then {(addr, c)} else {}
+definition mem_cap_loads_of_ev :: "('abort, 'barrier, 'cache_op, 'fault, 'tlb_op, 'tstart, 'tend, 'mem_acc, 'pa word, 'addr_space, 'regval) event \<Rightarrow> (nat * 'cap) set" where
+  "mem_cap_loads_of_ev e =
+     (case reads_mem_cap CC e of
+        Some (addr, sz, c) \<Rightarrow>
+          if \<not>is_translation_event ISA e \<and> sz = tag_granule ISA then {(addr, c)} else {}
       | None \<Rightarrow> {})"
-| "mem_cap_loads_of_ev _ = {}"
 
-fun accessed_mem_caps_of_ev :: "'regval event \<Rightarrow> 'cap set" where
-  "accessed_mem_caps_of_ev (E_read_memt rk a sz val) =
-     (case cap_of_mem_bytes_method CC (fst val) (snd val) of
-        Some c \<Rightarrow>
-         if is_tagged_method CC c \<and> \<not>is_translation_event ISA (E_read_memt rk a sz val) \<and> sz = tag_granule ISA then {c} else {}
-      | None \<Rightarrow> {})"
-| "accessed_mem_caps_of_ev _ = {}"
+definition accessed_mem_caps_of_ev :: "('abort, 'barrier, 'cache_op, 'fault, 'tlb_op, 'tstart, 'tend, 'mem_acc, 'pa word, 'addr_space, 'regval) event \<Rightarrow> 'cap set" where
+  "accessed_mem_caps_of_ev e = snd ` mem_cap_loads_of_ev e"
 
 lemma accessed_mem_caps_snd_mem_cap_loads_of_ev:
   "accessed_mem_caps_of_ev e = snd ` mem_cap_loads_of_ev e"
-  by (cases e; auto split: option.splits)
+  by (simp add: accessed_mem_caps_of_ev_def)
+
+lemma member_mem_cap_loads_of_ev_iff:
+  "(addr, c) \<in> mem_cap_loads_of_ev e \<longleftrightarrow>
+   reads_mem_cap CC e = Some (addr, tag_granule ISA, c) \<and> \<not>is_translation_event ISA e"
+  by (auto simp: mem_cap_loads_of_ev_def split: option.splits)
 
 lemma member_accessed_mem_caps_of_evE[elim!]:
   assumes "c \<in> accessed_mem_caps_of_ev e"
-  obtains rk a sz bytes tag where "e = E_read_memt rk a sz (bytes, tag)"
-    and "cap_of_mem_bytes_method CC bytes tag = Some c" and "is_tagged_method CC c"
+  obtains addr where "reads_mem_cap CC e = Some (addr, tag_granule ISA, c)"
+    and "\<not>is_translation_event ISA e" and "is_tagged_method CC c"
   using assms
-  by (cases e) (auto split: option.splits if_splits)
+  by (auto simp: accessed_mem_caps_of_ev_def member_mem_cap_loads_of_ev_iff)
 
-fun allows_system_reg_access :: "register_name set \<Rightarrow> 'regval event \<Rightarrow> bool" where
+fun allows_system_reg_access :: "register_name set \<Rightarrow> ('abort, 'barrier, 'cache_op, 'fault, 'tlb_op, 'tstart, 'tend, 'mem_acc, 'pa word, 'addr_space, 'regval) event \<Rightarrow> bool" where
   "allows_system_reg_access accessible_regs (E_read_reg r v) =
      (\<exists>c \<in> caps_of_regval ISA v.
         is_tagged_method CC c \<and> \<not>is_sealed_method CC c \<and>
@@ -290,8 +303,7 @@ lemma accessed_mem_caps_at_idx_Suc:
   "accessed_mem_caps_at_idx CC ISA (Suc i) t =
      accessed_mem_caps_at_idx CC ISA i t
      \<union> (if i < length (trace t) then mem_cap_loads_of_ev (trace t ! i) else {})"
-  by (cases "trace t ! i")
-     (auto simp: accessed_mem_caps_at_idx.simps reads_mem_cap_def bind_eq_Some_conv split: option.splits)
+  by (auto simp: accessed_mem_caps_at_idx.simps mem_cap_loads_of_ev_def split: option.splits)
 
 lemma available_mem_caps_Suc:
   "available_mem_caps CC ISA (Suc i) t =
@@ -353,9 +365,9 @@ lemma store_cap_reg_axiomE:
   by blast
 
 locale Capability_ISA_Fixed_Translation = Capability_ISA CC ISA initial_caps
-  for CC :: "'cap Capability_class" and ISA :: "('cap, 'regval, 'instr, 'e) isa"
+  for CC :: "'cap Capability_class" and ISA :: "('cap, 'abort, 'barrier, 'cache_op, 'fault, 'tlb_op, 'tstart, 'tend, 'mem_acc, 'pa::len, 'addr_space, 'regval, 'instr, 'e) isa"
     and initial_caps :: "'cap set" +
-  fixes translation_assms :: "'regval event \<Rightarrow> bool"
+  fixes translation_assms :: "('abort, 'barrier, 'cache_op, 'fault, 'tlb_op, 'tstart, 'tend, 'mem_acc, 'pa word, 'addr_space, 'regval) event \<Rightarrow> bool"
   assumes fixed_translation: "\<And>i t addr load. \<forall>e \<in> set t. translation_assms e \<Longrightarrow> translate_address ISA addr load (take i t) = translate_address ISA addr load []"
 begin
 
@@ -365,23 +377,23 @@ end
 
 locale Capability_Invariant_ISA = Capability_ISA CC ISA initial_caps + Capabilities_Invariant CC cap_invariant
   for CC :: "'cap Capability_class"
-  and ISA :: "('cap, 'regval, 'instr, 'e) isa"
+  and ISA :: "('cap, 'abort, 'barrier, 'cache_op, 'fault, 'tlb_op, 'tstart, 'tend, 'mem_acc, 'pa::len, 'addr_space, 'regval, 'instr, 'e) isa"
   and initial_caps :: "'cap set"
   and cap_invariant :: "'cap \<Rightarrow> bool"
 begin
 
-fun cap_inv_ev :: "'regval event \<Rightarrow> bool" where
-  "cap_inv_ev (E_read_reg r v) =
-     (\<forall>c \<in> caps_of_regval ISA v. is_tagged_method CC c \<longrightarrow> cap_invariant c)"
-| "cap_inv_ev (E_read_memt rk addr sz (v, t)) =
-     (case cap_of_mem_bytes_method CC v t of
-        Some c \<Rightarrow> (is_tagged_method CC c \<longrightarrow> cap_invariant c)
-      | None \<Rightarrow> True)"
-| "cap_inv_ev _ = True"
+definition cap_inv_ev :: "('abort, 'barrier, 'cache_op, 'fault, 'tlb_op, 'tstart, 'tend, 'mem_acc, 'pa word, 'addr_space, 'regval) event \<Rightarrow> bool" where
+  "cap_inv_ev e =
+     ((\<forall>r v. e = E_read_reg r v \<longrightarrow> (\<forall>c \<in> caps_of_regval ISA v. is_tagged_method CC c \<longrightarrow> cap_invariant c)) \<and>
+      (\<forall>addr sz c. reads_mem_cap CC e = Some (addr, sz, c) \<longrightarrow> cap_invariant c))"
+
+lemma cap_inv_ev_E_read_reg[simp]:
+  "cap_inv_ev (E_read_reg r v) = (\<forall>c \<in> caps_of_regval ISA v. is_tagged_method CC c \<longrightarrow> cap_invariant c)"
+  by (auto simp: cap_inv_ev_def reads_mem_cap_def)
 
 abbreviation "cap_inv_trace t \<equiv> (\<forall>e \<in> set t. cap_inv_ev e)"
 
-definition available_caps_invariant :: "('regval, 'instr) isa_trace \<Rightarrow> nat \<Rightarrow> bool" where
+definition available_caps_invariant :: "('abort, 'barrier, 'cache_op, 'fault, 'tlb_op, 'tstart, 'tend, 'mem_acc, 'pa, 'addr_space, 'regval, 'instr) isa_trace \<Rightarrow> nat \<Rightarrow> bool" where
   "available_caps_invariant t n \<equiv>
    (\<forall>i < n. \<forall>c \<in> initial_caps \<union> available_caps CC ISA i t.
       is_tagged_method CC c \<longrightarrow> cap_invariant c)"

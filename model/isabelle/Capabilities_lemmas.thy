@@ -217,9 +217,11 @@ end
 
 locale Capabilities_Bounds_Invariants = Capabilities +
   assumes base_seal_eq: "\<And>c otype. get_base_method CC (seal_method CC c otype) = get_base_method CC c"
-    and top_seal_eq: "\<And>c otype. get_top_method CC (seal_method CC c otype) = get_base_method CC c"
+    and top_seal_eq: "\<And>c otype. get_top_method CC (seal_method CC c otype) = get_top_method CC c"
+    and base_unseal_eq: "\<And>c. get_base_method CC (unseal_method CC c) = get_base_method CC c"
+    and top_unseal_eq: "\<And>c. get_top_method CC (unseal_method CC c) = get_top_method CC c"
     and base_clear_global_eq: "\<And>c cond. get_base_method CC (clear_global_unless CC cond c) = get_base_method CC c"
-    and top_clear_global_eq: "\<And>c cond. get_top_method CC (clear_global_unless CC cond c) = get_base_method CC c"
+    and top_clear_global_eq: "\<And>c cond. get_top_method CC (clear_global_unless CC cond c) = get_top_method CC c"
 begin
 
 lemma derivable_base_leq_top:
@@ -231,7 +233,7 @@ proof (intro ballI impI)
   then show "get_base_method CC c \<le> get_top_method CC c"
     using assms
     by (induction rule: derivable.induct)
-       (auto simp: leq_cap_def leq_bounds_def base_seal_eq top_seal_eq base_clear_global_eq top_clear_global_eq)
+       (auto simp: leq_cap_def leq_bounds_def base_seal_eq top_seal_eq base_unseal_eq top_unseal_eq base_clear_global_eq top_clear_global_eq)
 qed
 
 end

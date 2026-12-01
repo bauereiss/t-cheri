@@ -1,5 +1,7 @@
 session "Sail-T-CHERI" = Sail +
-  theories [document = false]
+  options [document = false]
+  sessions
+    "HOL-Eisbach"
+  theories
     Properties
     Recognising_Automata
-    Word_Extra

@@ -1,5 +1,8 @@
 theory Trace_Assumptions
-  imports "Sail.Sail2_state_lemmas" "Sail.Sail2_undefined" "HOL-Eisbach.Eisbach_Tools" More_Methods
+  imports "Sail.Sail2_concurrency_interface_v2_lemmas" "Sail.Sail2_monadic_combinators_v2_lemmas"
+    "Sail.Sail2_concurrency_interface_mwords_v2"
+    "Sail.Sail2_undefined_concurrency_interface_v2" "HOL-Eisbach.Eisbach_Tools" More_Methods
+    Concurrency_interface_state
 begin
 
 section \<open>Trivia\<close>
@@ -10,13 +13,19 @@ lemma T_bind_leftI:
   assumes "(m, e, m') \<in> T"
   shows "(bind m f, e, bind m' f) \<in> T"
   using assms
-  by induction auto
+  by induction (auto intro: T.intros)
 
 lemma Traces_bind_leftI:
   assumes "(m, t, m') \<in> Traces"
   shows "(bind m f, t, bind m' f) \<in> Traces"
   using assms
-  by induction (auto intro: T_bind_leftI)
+proof induction
+  case (Step s e s'' t s')
+  then have "emitEvent (bind s f) e = Some (bind s'' f)"
+    by (auto simp: emitEvent_iff_T intro: T_bind_leftI)
+  then show ?case
+    using Step.IH by (rule Traces.Step)
+qed auto
 
 lemma return_Traces_iff[simp]:
   "(return x, t, m') \<in> Traces \<longleftrightarrow> t = [] \<and> m' = Done x"
@@ -28,13 +37,25 @@ lemma Run_read_regE:
   using assms
   by (auto simp: read_reg_def elim!: Read_reg_TracesE split: option.splits)
 
+lemma Run_or_boolM_E:
+  assumes "Run (or_boolM l r) t a"
+  obtains "Run l t True" and "a"
+  | tl tr where "Run l tl False" and "Run r tr a" and "t = tl @ tr"
+  using assms by (auto simp: or_boolM_def elim!: Run_bindE Run_ifE Run_returnE)
+
+lemma Run_and_boolM_E:
+  assumes "Run (and_boolM l r) t a"
+  obtains "Run l t False" and "\<not>a"
+  | tl tr where "Run l tl True" and "Run r tr a" and "t = tl @ tr"
+  using assms by (auto simp: and_boolM_def elim!: Run_bindE Run_ifE Run_returnE)
+
 lemmas Run_elims = Run_bindE Run_or_boolM_E Run_returnE Run_letE Run_and_boolM_E Run_ifE (*Run_read_regE*)
 
 lemma Run_assert_exp_iff[simp]: "Run (assert_exp c m) t a \<longleftrightarrow> c \<and> t = [] \<and> a = ()"
   by (auto simp: assert_exp_def)
 
 lemma Run_liftR_assert_exp_iff[simp]:
-  "Run (liftR (assert_exp c msg :: ('r, unit, 'ex) monad)) t a \<longleftrightarrow> Run (assert_exp c msg :: ('r, unit, 'ex) monad) t a"
+  "Run (liftR (assert_exp c msg)) t a \<longleftrightarrow> Run (assert_exp c msg) t a"
   by (auto simp: assert_exp_def liftR_def)
 
 lemma Run_foreachM_appendE:
@@ -483,35 +504,43 @@ lemma no_reg_writes_to_write_reg[simp, no_reg_writes_toI]:
   using assms
   by (auto simp: no_reg_writes_to_def write_reg_def elim!: Write_reg_TracesE)
 
-lemma no_reg_writes_to_read_mem_bytes[simp, no_reg_writes_toI]:
-  "no_reg_writes_to Rs (read_mem_bytes BC BC' rk addr bytes)"
-  by (auto simp: read_mem_bytes_def no_reg_writes_to_def maybe_fail_def
-           elim: Traces_cases split: option.splits)
+lemma sail_mem_read_TracesE:
+  assumes "(sail_mem_read req, t, m') \<in> Traces"
+  obtains "t = []" | r where "t = [E_mem_read req r]"
+  using assms
+  unfolding sail_mem_read_def
+  by (auto simp: Traces_iff_Cons)
 
-lemma no_reg_writes_to_read_mem[simp, no_reg_writes_toI]:
-  "no_reg_writes_to Rs (read_mem BC BC' rk addr_length addr bytes)"
-  by (auto simp: read_mem_def split: option.splits)
+lemma sail_mem_write_TracesE:
+  assumes "(sail_mem_write req data tags, t, m') \<in> Traces"
+  obtains "t = []" | r where "t = [E_mem_write req data tags r]"
+  using assms
+  unfolding sail_mem_write_def
+  by (auto simp: Traces_iff_Cons)
 
-lemma no_reg_writes_to_read_memt_bytes[simp, no_reg_writes_toI]:
-  "no_reg_writes_to Rs (read_memt_bytes BCa BCb rk addr sz)"
-  unfolding read_memt_bytes_def maybe_fail_def
-  by (auto simp: no_reg_writes_to_def split: option.splits elim: Traces_cases)
+lemma no_reg_writes_to_sail_mem_read[simp, no_reg_writes_toI]:
+  "no_reg_writes_to Rs (sail_mem_read req)"
+  by (auto simp: no_reg_writes_to_def elim!: sail_mem_read_TracesE)
 
-lemma no_reg_writes_to_read_memt[simp, no_reg_writes_toI]:
-  "no_reg_writes_to Rs (read_memt BCa BCb rk addr sz)"
-  by (auto simp: read_memt_def split: option.splits)
+lemma no_reg_writes_to_sail_mem_write[simp, no_reg_writes_toI]:
+  "no_reg_writes_to Rs (sail_mem_write req data tags)"
+  by (auto simp: no_reg_writes_to_def elim!: sail_mem_write_TracesE)
 
-lemma no_reg_writes_to_write_mem_ea[simp, no_reg_writes_toI]:
-  "no_reg_writes_to Rs (write_mem_ea BC wk addr_length addr bytes)"
-  by (auto simp: write_mem_ea_def no_reg_writes_to_def maybe_fail_def split: option.splits elim: Traces_cases)
-
-lemma no_reg_writes_to_write_mem[simp, no_reg_writes_toI]:
-  "no_reg_writes_to Rs (write_mem BC BC' wk addr_length addr bytes value)"
-  by (auto simp: write_mem_def no_reg_writes_to_def split: option.splits elim: Traces_cases)
-
-lemma no_reg_writes_to_write_memt[simp, no_reg_writes_toI]:
-  "no_reg_writes_to Rs (write_memt BC BC' wk addr bytes value tag)"
-  by (auto simp: write_memt_def no_reg_writes_to_def split: option.splits elim: Traces_cases)
+lemma no_reg_writes_to_announcements[simp, no_reg_writes_toI]:
+  "no_reg_writes_to Rs (sail_mem_address_announce req)"
+  "no_reg_writes_to Rs (sail_translation_start ts)"
+  "no_reg_writes_to Rs (sail_translation_end te)"
+  "no_reg_writes_to Rs (instr_announce i)"
+  "no_reg_writes_to Rs (branch_announce BC sz addr)"
+  "no_reg_writes_to Rs (sail_barrier b)"
+  "no_reg_writes_to Rs (sail_cache_op c)"
+  "no_reg_writes_to Rs (sail_tlbi tlb)"
+  "no_reg_writes_to Rs (sail_take_exception f)"
+  "no_reg_writes_to Rs (sail_return_exception pa)"
+  by (auto simp: no_reg_writes_to_def sail_mem_address_announce_def sail_translation_start_def
+                 sail_translation_end_def instr_announce_def branch_announce_def sail_barrier_def
+                 sail_cache_op_def sail_tlbi_def sail_take_exception_def sail_return_exception_def
+                 Traces_iff_Cons)
 
 lemma no_reg_writes_to_bools_of_bits_nondet[simp, no_reg_writes_toI]:
   shows "no_reg_writes_to Rs (bools_of_bits_nondet RV bits)"
@@ -526,9 +555,9 @@ lemma no_reg_writes_to_mword_nondet[no_reg_writes_toI, simp]:
   by (auto simp: mword_nondet_def)
 
 definition
-  bind_ignore :: "('rv, 'a, 'e) monad \<Rightarrow> ('rv, 'b, 'e) monad \<Rightarrow> ('rv, 'b, 'e) monad"
+  bind_ignore
   where
-  "bind_ignore f g = Sail2_prompt_monad.bind f (\<lambda>_. g)"
+  "bind_ignore f g = Sail2_concurrency_interface_v2.bind f (\<lambda>_. g)"
 
 lemma bind_ignored_after_one:
   "(m1 \<bind> (\<lambda>x. bind_ignore (m2 x) m3)) = (bind_ignore (m1 \<bind> m2) m3)"
@@ -552,9 +581,8 @@ lemmas no_reg_write_builtins =
   no_reg_writes_to_bool_of_bitU_nondet no_reg_writes_to_bools_of_bits_nondet
   no_reg_writes_to_bool_of_bitU_fail
   no_reg_writes_to_of_bits_nondet no_reg_writes_to_choose_bools no_reg_writes_to_exit
-  no_reg_writes_to_read_mem_bytes no_reg_writes_to_read_mem
-  no_reg_writes_to_read_memt_bytes no_reg_writes_to_read_memt
-  no_reg_writes_to_write_mem_ea no_reg_writes_to_write_mem no_reg_writes_to_write_memt
+  no_reg_writes_to_sail_mem_read no_reg_writes_to_sail_mem_write
+  no_reg_writes_to_announcements
 
 declare TrueI[simp_rules_add subset_assms_simp]
 
@@ -585,7 +613,7 @@ lemma exp_fails_if_then_else:
   by auto
 
 locale Wellformed_Traces =
-  fixes wellformed_ev :: "'regval event \<Rightarrow> bool"
+  fixes wellformed_ev :: "('abort, 'barrier, 'cache_op, 'fault, 'tlb_op, 'tstart, 'tend, 'mem_acc, 'pa, 'addr_space, 'regval) event \<Rightarrow> bool"
     and is_isa_exception :: "'ev \<Rightarrow> bool"
 begin
 
@@ -615,7 +643,7 @@ fun get_reg_val :: "register_name \<Rightarrow> 'regstate sequential_state \<Rig
 fun put_reg_val :: "register_name \<Rightarrow> 'regval \<Rightarrow> 'regstate sequential_state \<Rightarrow> 'regstate sequential_state option" where
   "put_reg_val r v s = map_option (\<lambda>rs'. s\<lparr>regstate := rs'\<rparr>) (set_regval r v (regstate s))"
 
-fun updates_regs :: "string set \<Rightarrow> 'regval trace \<Rightarrow> 'regstate \<Rightarrow> 'regstate option" where
+fun updates_regs :: "string set \<Rightarrow> ('abort, 'barrier, 'cache_op, 'fault, 'tlb_op, 'tstart, 'tend, 'mem_acc, 'pa, 'addr_space, 'regval) event list \<Rightarrow> 'regstate \<Rightarrow> 'regstate option" where
   "updates_regs R [] s = Some s"
 | "updates_regs R (E_write_reg r v # t) s =
      (if r \<in> R
@@ -623,7 +651,7 @@ fun updates_regs :: "string set \<Rightarrow> 'regval trace \<Rightarrow> 'regst
       else updates_regs R t s)"
 | "updates_regs R (_ # t) s = updates_regs R t s"
 
-fun reads_regs_from :: "string set \<Rightarrow> 'regval trace \<Rightarrow> 'regstate \<Rightarrow> bool" where
+fun reads_regs_from :: "string set \<Rightarrow> ('abort, 'barrier, 'cache_op, 'fault, 'tlb_op, 'tstart, 'tend, 'mem_acc, 'pa, 'addr_space, 'regval) event list \<Rightarrow> 'regstate \<Rightarrow> bool" where
   "reads_regs_from R [] s = True"
 | "reads_regs_from R (E_read_reg r v # t) s =
      (if r \<in> R
@@ -718,7 +746,7 @@ begin
 definition
   "Run_inv m t a regs \<equiv> Run m t a \<and> reads_regs_from inv_regs t regs \<and> invariant regs"
 
-definition trace_preserves_invariant :: "'regval trace \<Rightarrow> bool" where
+definition trace_preserves_invariant :: "('abort, 'barrier, 'cache_op, 'fault, 'tlb_op, 'tstart, 'tend, 'mem_acc, 'pa, 'addr_space, 'regval) event list \<Rightarrow> bool" where
   "trace_preserves_invariant t \<equiv>
      (\<forall>s. invariant s \<and> reads_regs_from inv_regs t s \<longrightarrow> invariant (the (updates_regs inv_regs t s)))"
 
@@ -734,13 +762,13 @@ lemma trace_preserves_invariant_appendI:
   using t2
   by (auto simp: trace_preserves_invariant_def regstate_simp elim: trace_preserves_invariantE[OF t1])
 
-definition traces_preserve_invariant :: "('regval, 'a, 'e) monad \<Rightarrow> bool" where
+definition traces_preserve_invariant :: "('abort, 'barrier, 'cache_op, 'fault, 'tlb_op, 'tstart, 'tend, 'mem_acc, 'pa, 'addr_space, 'regval, 'a, 'e) monad \<Rightarrow> bool" where
   "traces_preserve_invariant m \<equiv> (\<forall>t m'. (m, t, m') \<in> Traces \<longrightarrow> trace_preserves_invariant t)"
 
-definition runs_preserve_invariant :: "('regval, 'a, 'e) monad \<Rightarrow> bool" where
+definition runs_preserve_invariant :: "('abort, 'barrier, 'cache_op, 'fault, 'tlb_op, 'tstart, 'tend, 'mem_acc, 'pa, 'addr_space, 'regval, 'a, 'e) monad \<Rightarrow> bool" where
   "runs_preserve_invariant m \<equiv> (\<forall>t a. Run m t a \<longrightarrow> trace_preserves_invariant t)"
 
-definition exceptions_preserve_invariant :: "('regval, 'a, 'e) monad \<Rightarrow> bool" where
+definition exceptions_preserve_invariant :: "('abort, 'barrier, 'cache_op, 'fault, 'tlb_op, 'tstart, 'tend, 'mem_acc, 'pa, 'addr_space, 'regval, 'a, 'e) monad \<Rightarrow> bool" where
   "exceptions_preserve_invariant m \<equiv> (\<forall>t e. (m, t, Exception e) \<in> Traces \<longrightarrow> trace_preserves_invariant t)"
 
 lemma traces_runs_preserve_invariantI:

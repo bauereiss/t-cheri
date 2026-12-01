@@ -19,7 +19,7 @@ structure Simp_Rules = struct
    only the simpset is constructed once per proof rather than once per
    occurence of the method in Eisbach expansions. this can be much faster. *)
 
-fun mk ctxtf thms = (thms, Lazy.lazy (fn () => (put_simpset HOL_basic_ss (ctxtf ())) addsimps thms
+fun mk ctxtf thms = (thms, Lazy.lazy (fn () => (put_simpset HOL_basic_ss (ctxtf ()) |> Simplifier.add_simps thms)
     |> simpset_of))
 
 val default = ([], Lazy.value HOL_basic_ss)
@@ -31,7 +31,6 @@ structure Data = Generic_Data
 (
   type T = (thm list * simpset Lazy.lazy) Symtab.table;
   val empty: T = Symtab.empty;
-  val extend = I;
   val merge : T * T -> T = Symtab.join (K (mk_glob o Thm.merge_thms o apply2 fst))
 );
 

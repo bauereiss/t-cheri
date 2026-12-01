@@ -224,12 +224,24 @@ definition mem_cap_loads_of_ev :: "('abort, 'barrier, 'cache_op, 'fault, 'tlb_op
           if \<not>is_translation_event ISA e \<and> sz = tag_granule ISA then {(addr, c)} else {}
       | None \<Rightarrow> {})"
 
-definition accessed_mem_caps_of_ev :: "('abort, 'barrier, 'cache_op, 'fault, 'tlb_op, 'tstart, 'tend, 'mem_acc, 'pa word, 'addr_space, 'regval) event \<Rightarrow> 'cap set" where
-  "accessed_mem_caps_of_ev e = snd ` mem_cap_loads_of_ev e"
+abbreviation accessed_mem_caps_of_ev where
+  "accessed_mem_caps_of_ev e \<equiv> snd ` mem_cap_loads_of_ev e"
 
-lemma accessed_mem_caps_snd_mem_cap_loads_of_ev:
-  "accessed_mem_caps_of_ev e = snd ` mem_cap_loads_of_ev e"
-  by (simp add: accessed_mem_caps_of_ev_def)
+lemma writes_mem_val_None_if_reads_mem_val_Some:
+  "reads_mem_val e = Some x \<Longrightarrow> writes_mem_val e = None"
+  by (cases e) auto
+
+lemma reads_mem_cap_None_if_reads_mem_val_None[simp]:
+  "reads_mem_val e = None \<Longrightarrow> reads_mem_cap CC e = None"
+  by (simp add: reads_mem_cap_def)
+
+lemma writes_mem_cap_None_if_writes_mem_val_None[simp]:
+  "writes_mem_val e = None \<Longrightarrow> writes_mem_cap CC e = None"
+  by (simp add: writes_mem_cap_def)
+
+lemma mem_cap_loads_of_ev_None[simp]:
+  "reads_mem_cap CC e = None \<Longrightarrow> mem_cap_loads_of_ev e = {}"
+  by (simp add: mem_cap_loads_of_ev_def)
 
 lemma member_mem_cap_loads_of_ev_iff:
   "(addr, c) \<in> mem_cap_loads_of_ev e \<longleftrightarrow>
@@ -241,7 +253,7 @@ lemma member_accessed_mem_caps_of_evE[elim!]:
   obtains addr where "reads_mem_cap CC e = Some (addr, tag_granule ISA, c)"
     and "\<not>is_translation_event ISA e" and "is_tagged_method CC c"
   using assms
-  by (auto simp: accessed_mem_caps_of_ev_def member_mem_cap_loads_of_ev_iff)
+  by (auto simp: member_mem_cap_loads_of_ev_iff)
 
 fun allows_system_reg_access :: "register_name set \<Rightarrow> ('abort, 'barrier, 'cache_op, 'fault, 'tlb_op, 'tstart, 'tend, 'mem_acc, 'pa word, 'addr_space, 'regval) event \<Rightarrow> bool" where
   "allows_system_reg_access accessible_regs (E_read_reg r v) =
@@ -310,7 +322,7 @@ lemma available_mem_caps_Suc:
      available_mem_caps CC ISA i t
      \<union> (if i < length (trace t) then accessed_mem_caps_of_ev (trace t ! i) else {})"
   unfolding available_mem_caps_accessed_mem_caps_at_idx accessed_mem_caps_at_idx_Suc
-  by (auto simp:  accessed_mem_caps_snd_mem_cap_loads_of_ev)
+  by (simp add: image_Un)
 
 lemma available_caps_Suc:
   "available_caps CC ISA (Suc i) t =

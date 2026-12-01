@@ -1,5 +1,5 @@
 theory Properties
-imports Cheri_axioms_lemmas Trace_Assumptions Sail.Sail2_state_lemmas
+imports Cheri_axioms_lemmas Trace_Assumptions Concurrency_interface_state_lemmas
 begin
 
 section \<open>Helper lemmas and definitions\<close>
@@ -10,7 +10,7 @@ lemma Traces_runTrace[simp]:
   "(m, t, m') \<in> Traces \<Longrightarrow> runTrace t m = Some m'"
   by (auto simp: runTrace_iff_Traces)
 
-fun consumesTrace :: "('regval, 'a, 'e) monad \<Rightarrow> 'regval trace \<Rightarrow> nat option" where
+fun consumesTrace :: "('abort, 'barrier, 'cache_op, 'fault, 'tlb_op, 'tstart, 'tend, 'mem_acc, ('pa::len) word, 'addr_space, 'regval, 'a, 'e) monad \<Rightarrow> ('abort, 'barrier, 'cache_op, 'fault, 'tlb_op, 'tstart, 'tend, 'mem_acc, ('pa::len) word, 'addr_space, 'regval) event list \<Rightarrow> nat option" where
   "consumesTrace m [] = (if final m then Some 0 else None)"
 | "consumesTrace m (e # t) =
      (if final m then Some 0 else
@@ -105,12 +105,12 @@ locale CHERI_ISA_State =
   Capability_Invariant_ISA CC ISA initial_caps cap_invariant +
   Register_State get_regval set_regval
   for CC :: "'cap Capability_class"
-  and ISA :: "('cap, 'regval, 'instr, 'e) isa"
+  and ISA :: "('cap, 'abort, 'barrier, 'cache_op, 'fault, 'tlb_op, 'tstart, 'tend, 'mem_acc, 'pa::len, 'addr_space, 'regval, 'instr, 'e) isa"
   and cap_invariant :: "'cap \<Rightarrow> bool"
   and initial_caps :: "'cap set"
-  and fetch_trace_assms :: "'regval trace \<Rightarrow> bool"
+  and fetch_trace_assms :: "('abort, 'barrier, 'cache_op, 'fault, 'tlb_op, 'tstart, 'tend, 'mem_acc, ('pa::len) word, 'addr_space, 'regval) event list \<Rightarrow> bool"
   and fetch_state_assms :: "'regs sequential_state \<Rightarrow> bool"
-  and instr_trace_assms :: "'instr \<Rightarrow> 'regval trace \<Rightarrow> bool"
+  and instr_trace_assms :: "'instr \<Rightarrow> ('abort, 'barrier, 'cache_op, 'fault, 'tlb_op, 'tstart, 'tend, 'mem_acc, ('pa::len) word, 'addr_space, 'regval) event list \<Rightarrow> bool"
   and instr_state_assms :: "'instr \<Rightarrow> 'regs sequential_state \<Rightarrow> bool"
   and get_regval :: "register_name \<Rightarrow> 'regs \<Rightarrow> 'regval option"
   and set_regval :: "register_name \<Rightarrow> 'regval \<Rightarrow> 'regs \<Rightarrow> 'regs option" +
@@ -140,11 +140,11 @@ fun get_aligned_mem_cap :: "nat \<Rightarrow> nat \<Rightarrow> 'regs sequential
   "get_aligned_mem_cap vaddr sz s =
      (if address_tag_aligned ISA vaddr \<and> sz = tag_granule ISA then get_mem_cap vaddr sz s else None)"
 
-fun s_invariant :: "('regs sequential_state \<Rightarrow> 'a) \<Rightarrow> 'regval trace \<Rightarrow> 'regs sequential_state \<Rightarrow> bool" where
+fun s_invariant :: "('regs sequential_state \<Rightarrow> 'a) \<Rightarrow> ('abort, 'barrier, 'cache_op, 'fault, 'tlb_op, 'tstart, 'tend, 'mem_acc, ('pa::len) word, 'addr_space, 'regval) event list \<Rightarrow> 'regs sequential_state \<Rightarrow> bool" where
   "s_invariant f [] s = True"
 | "s_invariant f (e # t) s = (case s_emit_event e s of Some s' \<Rightarrow> f s' = f s \<and> s_invariant f t s' | None \<Rightarrow> False)"
 
-abbreviation s_invariant_holds :: "('regs sequential_state \<Rightarrow> bool) \<Rightarrow> 'regval trace \<Rightarrow> 'regs sequential_state \<Rightarrow> bool" where
+abbreviation s_invariant_holds :: "('regs sequential_state \<Rightarrow> bool) \<Rightarrow> ('abort, 'barrier, 'cache_op, 'fault, 'tlb_op, 'tstart, 'tend, 'mem_acc, ('pa::len) word, 'addr_space, 'regval) event list \<Rightarrow> 'regs sequential_state \<Rightarrow> bool" where
   "s_invariant_holds P t s \<equiv> P s \<and> s_invariant P t s"
 
 lemma s_invariant_append:
@@ -421,7 +421,7 @@ proof -
     note i = \<open>i < length t\<close>
     show ?case
     proof (use \<open>s_emit_event e s'' = Some s'\<close> in \<open>cases rule: emitEventS_update_cases\<close>)
-      case (Write_mem wk addr sz v tag res)
+      case (Write_mem addr sz v tag)
       then have c: "c \<in> get_reg_caps r s''"
         using Step
         by (auto simp: put_mem_bytes_def bind_eq_Some_conv Let_def)
@@ -518,9 +518,8 @@ lemma get_mem_cap_run_trace_cases:
     and axiom: "store_tag_axiom CC ISA n t"
     and i: "i \<le> n" "i \<le> length (trace t)"
   obtains (Initial)  "get_mem_cap addr (tag_granule ISA) s = Some c"
-  | (Update) k wk bytes r where "k < i"
-    and "trace t ! k = E_write_memt wk addr (tag_granule ISA) bytes B1 r"
-    and "cap_of_mem_bytes_method CC bytes B1 = Some c"
+  | (Update) k where "k < i"
+    and "writes_mem_cap CC (trace t ! k) = Some (addr, tag_granule ISA, c)"
 proof (use s' c i in \<open>induction i arbitrary: s'\<close>)
   case 0
   then show ?case
@@ -532,7 +531,7 @@ next
     using Suc.prems
     by (auto elim: runTraceS_nth_split[where n = i] simp: min_absorb1)
   have IH: "thesis" if "get_mem_cap addr (tag_granule ISA) s'' = Some c"
-    by (rule Suc.IH[OF _ _ s'' that]) (use Suc.prems in \<open>auto simp: less_Suc_eq\<close>)
+    by (rule Suc.IH[OF _ _ s'' that]) (use Suc.prems in \<open>auto simp: less_Suc_eq del: writes_mem_cap_SomeE\<close>)
   obtain v tag
     where v: "get_mem_bytes addr (tag_granule ISA) s' = Some (v, tag)"
       and cv: "cap_of_mem_bytes_method CC v tag = Some c"
@@ -541,11 +540,15 @@ next
   then have tag: "tag = B1" using tagged by auto
   from e show thesis
   proof (cases rule: emitEventS_update_cases)
-    case (Write_mem wk addr' sz' v' tag' r)
-    have sz': "tag' = B1 \<longrightarrow> (address_tag_aligned ISA addr' \<and> sz' = tag_granule ISA)"
-      and len_v': "length v' = sz'"
-      using axiom Write_mem \<open>Suc i \<le> n\<close> \<open>Suc i \<le> length (trace t)\<close>
-      by (fastforce simp: store_tag_axiom_def writes_mem_val_at_idx_def bind_eq_Some_conv dest: Suc_le_lessD split: if_splits)+
+    case (Write_mem addr' sz' v' tag')
+    have "writes_mem_val_at_idx i t = Some (addr', sz', v', tag')"
+      using Write_mem \<open>Suc i \<le> length (trace t)\<close>
+      by (auto simp: writes_mem_val_at_idx_def)
+    then have sz': "tag' = B1 \<longrightarrow> (address_tag_aligned ISA addr' \<and> sz' = tag_granule ISA)"
+      using axiom \<open>Suc i \<le> n\<close>
+      unfolding store_tag_axiom_def
+      by (auto simp: Suc_le_eq)
+    note len_v' = \<open>length v' = sz'\<close>
     show ?thesis
     proof cases
       assume addr_disj: "{addr..<tag_granule ISA + addr} \<inter> {addr'..<sz' + addr'} = {}"
@@ -578,8 +581,8 @@ next
         using v tag tag' sz' len_v' Write_mem
         by (auto simp: get_mem_bytes_put_mem_bytes_same_addr)
       then show thesis
-        using Write_mem cv tag' addr' sz' tag
-        by (intro Update[of i]) (auto simp: writes_mem_cap_def)
+        using Write_mem cv tag' addr' sz' tag tagged
+        by (intro Update[of i]) (auto simp: writes_mem_cap_Some_iff)
     qed
   next
     case (Write_reg r v rs')
@@ -593,28 +596,33 @@ next
 qed
 
 lemma reads_mem_cap_at_idx_provenance:
-  assumes read: "trace t ! i = E_read_memt rk addr (tag_granule ISA) (bytes, B1)"
-    and c: "cap_of_mem_bytes_method CC bytes B1 = Some c"
+  assumes read: "reads_mem_cap CC (trace t ! i) = Some (addr, tag_granule ISA, c)"
     and s': "s_run_trace (take m (trace t)) s = Some s'"
     and axioms: "cheri_axioms CC ISA initial_caps n t"
-    and tagged: "is_tagged_method CC c"
     and aligned: "address_tag_aligned ISA addr"
     and i: "i < m" "i < length (trace t)" and m: "m \<le> n"
   obtains (Initial) "get_mem_cap addr (tag_granule ISA) s = Some c"
-  | (Update) k wk bytes' r where "k < i"
-    and "trace t ! k = E_write_memt wk addr (tag_granule ISA) bytes' B1 r"
-    and "cap_of_mem_bytes_method CC bytes' B1 = Some c"
+  | (Update) k where "k < i"
+    and "writes_mem_cap CC (trace t ! k) = Some (addr, tag_granule ISA, c)"
 proof -
-  obtain s''
+  from read obtain bytes where bytes: "reads_mem_val (trace t ! i) = Some (addr, tag_granule ISA, bytes, B1)"
+    and c: "cap_of_mem_bytes_method CC bytes B1 = Some c" and tagged: "is_tagged_method CC c"
+    by (rule reads_mem_cap_SomeE)
+  from s' i obtain s'' s2
     where s'': "s_run_trace (take i (trace t)) s = Some s''"
-      and c': "get_mem_cap addr (tag_granule ISA) s'' = Some c"
-    using s' i read c tagged
-    by - (erule runTraceS_nth_split[where n = i], auto simp: bind_eq_Some_conv min_absorb1 split: if_splits)
+      and e: "s_emit_event (trace t ! i) s'' = Some s2"
+    by (auto elim: runTraceS_nth_split[where n = i] simp: min_absorb1)
+  from e bytes obtain tag' where "get_mem_bytes addr (tag_granule ISA) s'' = Some (bytes, tag')"
+    and "tag' = B1"
+    by (elim emitEventS_reads_mem_val) auto
+  then have c': "get_mem_cap addr (tag_granule ISA) s'' = Some c"
+    using c tagged
+    by auto
   have *: "store_tag_axiom CC ISA n t"
     using axioms
     by (auto simp: cheri_axioms_def)
   show thesis
-    by (rule get_mem_cap_run_trace_cases[OF c' s'' tagged aligned *]) (use i m in \<open>auto intro: that\<close>)
+    by (rule get_mem_cap_run_trace_cases[OF c' s'' tagged aligned *]) (use i m in \<open>auto intro: that del: writes_mem_cap_SomeE\<close>)
 qed
 
 lemmas derivable_Un2_refl = subset_trans[OF derivable_refl Un_upper2[THEN derivable_mono]]
@@ -673,9 +681,11 @@ proof (use i in \<open>induction i rule: less_induct\<close>)
             by (cases rule: writes_reg_cap_nth_provenance) auto
         qed
       next
-        case (Mem wk paddr bytes j sz)
-        note read = \<open>trace t ! j = E_read_memt wk paddr sz (bytes, B1)\<close>
-        note bytes = \<open>cap_of_mem_bytes_method CC bytes B1 = Some c\<close>
+        case (Mem paddr j)
+        define sz where "sz = tag_granule ISA"
+        note read = \<open>reads_mem_cap CC (trace t ! j) = Some (paddr, tag_granule ISA, c)\<close>
+        from read obtain bytes where read_val: "reads_mem_val (trace t ! j) = Some (paddr, sz, bytes, B1)"
+          by (auto simp: sz_def)
         from Mem \<open>i \<le> m\<close> have j: "j < m" by auto
         have "\<not>translation_event_at_idx ISA j t"
           using Mem
@@ -690,7 +700,7 @@ proof (use i in \<open>induction i rule: less_induct\<close>)
                     "permits_load_cap_method CC c'"
             and sz: "sz = tag_granule ISA"
             and aligned: "address_tag_aligned ISA paddr"
-          using read t axioms \<open>j < length (trace t)\<close> \<open>is_tagged_method CC c\<close> \<open>j < i\<close> \<open>i \<le> m\<close> \<open>m \<le> n\<close>
+          using read_val t axioms \<open>j < length (trace t)\<close> \<open>is_tagged_method CC c\<close> \<open>j < i\<close> \<open>i \<le> m\<close> \<open>m \<le> n\<close>
           using \<open>trace_uses_mem_caps ISA t\<close> \<open>trace_invokes_indirect_caps ISA t = {}\<close>
           unfolding cheri_axioms_def
           by (auto elim!: load_mem_axiomE simp: reads_mem_val_at_idx_def cap_derivable_iff_derivable)
@@ -700,7 +710,7 @@ proof (use i in \<open>induction i rule: less_induct\<close>)
         have s_vaddr: "s_translate_address vaddr Load s = Some paddr"
           using vaddr t'
           by (blast intro: translate_address_sound[of "take j (trace t)"])
-        from read[unfolded sz] bytes t axioms \<open>is_tagged_method CC c\<close> aligned \<open>j < m\<close> \<open>j < length (trace t)\<close> \<open>m \<le> n\<close>
+        from read t axioms aligned \<open>j < m\<close> \<open>j < length (trace t)\<close> \<open>m \<le> n\<close>
         show ?thesis
         proof (cases rule: reads_mem_cap_at_idx_provenance)
           case Initial
@@ -709,7 +719,7 @@ proof (use i in \<open>induction i rule: less_induct\<close>)
             by (intro reachable_caps_plus.Mem[of paddr s c vaddr c'])
                (auto simp: bind_eq_Some_conv translate_address_tag_aligned_iff permits_cap_load_def split: if_splits)
         next
-          case (Update k wk bytes' r)
+          case (Update k)
           then show ?thesis
             using axioms \<open>is_tagged_method CC c\<close> \<open>j < length (trace t)\<close> \<open>j < i\<close> \<open>i \<le> m\<close> \<open>m \<le> n\<close> less.IH[of k]
             unfolding cheri_axioms_def store_cap_mem_axiom_def
@@ -1024,7 +1034,7 @@ proof
         using Initial Mem
         by (intro reachable_caps_plus.Mem[of addr s c vaddr c']) (auto split: if_splits)
     next
-      case (Update k wk bytes r)
+      case (Update k)
       have "derivable (initial_caps \<union> available_caps CC ISA k t) \<subseteq> reachable_caps_plus initial_caps s"
         using assms axioms \<open>k < length (trace t)\<close>
         by (intro derivable_available_caps_subseteq_reachable_caps[where m = "length (trace t)"]) auto
@@ -1224,11 +1234,11 @@ end
 
 section \<open>Multi-instruction monotonicity\<close>
 
-fun fetch_execute_loop :: "('cap, 'regval, 'instr, 'e) isa \<Rightarrow> nat \<Rightarrow> ('regval, unit, 'e) monad" where
+fun fetch_execute_loop :: "('cap, 'abort, 'barrier, 'cache_op, 'fault, 'tlb_op, 'tstart, 'tend, 'mem_acc, 'pa::len, 'addr_space, 'regval, 'instr, 'e) isa \<Rightarrow> nat \<Rightarrow> ('abort, 'barrier, 'cache_op, 'fault, 'tlb_op, 'tstart, 'tend, 'mem_acc, ('pa::len) word, 'addr_space, 'regval, unit, 'e) monad" where
   "fetch_execute_loop ISA (Suc bound) = (instr_fetch ISA \<bind> instr_sem ISA) \<then> fetch_execute_loop ISA bound"
 | "fetch_execute_loop ISA 0 = return ()"
 
-fun instrs_raise_ex :: "('cap, 'regval, 'instr, 'e) isa \<Rightarrow> nat \<Rightarrow> 'regval trace \<Rightarrow> bool" where
+fun instrs_raise_ex :: "('cap, 'abort, 'barrier, 'cache_op, 'fault, 'tlb_op, 'tstart, 'tend, 'mem_acc, 'pa::len, 'addr_space, 'regval, 'instr, 'e) isa \<Rightarrow> nat \<Rightarrow> ('abort, 'barrier, 'cache_op, 'fault, 'tlb_op, 'tstart, 'tend, 'mem_acc, ('pa::len) word, 'addr_space, 'regval) event list \<Rightarrow> bool" where
   "instrs_raise_ex ISA (Suc bound) t =
      (\<exists>nf. consumesTrace (instr_fetch ISA) t = Some nf \<and>
           (trace_raises_ex ISA (fetch_trace (take nf t)) \<or>
@@ -1239,7 +1249,7 @@ fun instrs_raise_ex :: "('cap, 'regval, 'instr, 'e) isa \<Rightarrow> nat \<Righ
                 instrs_raise_ex ISA bound (drop ni (drop nf t))))))"
 | "instrs_raise_ex ISA 0 t = False"
 
-fun instrs_invoke_caps :: "('cap, 'regval, 'instr, 'e) isa \<Rightarrow> nat \<Rightarrow> 'regval trace \<Rightarrow> 'cap set" where
+fun instrs_invoke_caps :: "('cap, 'abort, 'barrier, 'cache_op, 'fault, 'tlb_op, 'tstart, 'tend, 'mem_acc, 'pa::len, 'addr_space, 'regval, 'instr, 'e) isa \<Rightarrow> nat \<Rightarrow> ('abort, 'barrier, 'cache_op, 'fault, 'tlb_op, 'tstart, 'tend, 'mem_acc, ('pa::len) word, 'addr_space, 'regval) event list \<Rightarrow> 'cap set" where
   "instrs_invoke_caps ISA (Suc bound) t =
     {c. (\<exists>nf. consumesTrace (instr_fetch ISA) t = Some nf \<and>
           (\<exists>instr ni.
@@ -1266,7 +1276,7 @@ proof -
     by auto
 qed
 
-fun instrs_invoke_indirect_caps :: "('cap, 'regval, 'instr, 'e) isa \<Rightarrow> nat \<Rightarrow> 'regval trace \<Rightarrow> 'cap set" where
+fun instrs_invoke_indirect_caps :: "('cap, 'abort, 'barrier, 'cache_op, 'fault, 'tlb_op, 'tstart, 'tend, 'mem_acc, 'pa::len, 'addr_space, 'regval, 'instr, 'e) isa \<Rightarrow> nat \<Rightarrow> ('abort, 'barrier, 'cache_op, 'fault, 'tlb_op, 'tstart, 'tend, 'mem_acc, ('pa::len) word, 'addr_space, 'regval) event list \<Rightarrow> 'cap set" where
   "instrs_invoke_indirect_caps ISA (Suc bound) t =
     {c. (\<exists>nf. consumesTrace (instr_fetch ISA) t = Some nf \<and>
           (\<exists>instr ni.
@@ -1323,7 +1333,7 @@ declare instrs_raise_ex.simps[simp del]
 context CHERI_ISA_State
 begin
 
-fun instrs_trace_assms :: "nat \<Rightarrow> 'regval trace \<Rightarrow> bool" where
+fun instrs_trace_assms :: "nat \<Rightarrow> ('abort, 'barrier, 'cache_op, 'fault, 'tlb_op, 'tstart, 'tend, 'mem_acc, ('pa::len) word, 'addr_space, 'regval) event list \<Rightarrow> bool" where
   "instrs_trace_assms (Suc n) t =
      (\<forall>nf. consumesTrace (instr_fetch ISA) t = Some nf
        \<longrightarrow> fetch_trace_assms (take nf t)

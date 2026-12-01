@@ -1,5 +1,5 @@
 theory Recognising_Automata
-imports Cheri_axioms_lemmas Sail.Sail2_state_lemmas Trace_Assumptions
+imports Cheri_axioms_lemmas Trace_Assumptions
 begin
 
 text \<open>For proving that a concrete ISA satisfies the CHERI axioms, we define an automaton for
@@ -10,19 +10,19 @@ This makes it easy to decompose proofs about complete instruction traces into pr
 of a trace, e.g. corresponding to calls to auxiliary functions.\<close>
 
 locale Deterministic_Automaton =
-  fixes enabled :: "'s \<Rightarrow> 'rv event \<Rightarrow> bool"
-    and step :: "'s \<Rightarrow> 'rv event \<Rightarrow> 's"
+  fixes enabled :: "'s \<Rightarrow> ('abort, 'barrier, 'cache_op, 'fault, 'tlb_op, 'tstart, 'tend, 'mem_acc, 'pa, 'addr_space, 'rv) event \<Rightarrow> bool"
+    and step :: "'s \<Rightarrow> ('abort, 'barrier, 'cache_op, 'fault, 'tlb_op, 'tstart, 'tend, 'mem_acc, 'pa, 'addr_space, 'rv) event \<Rightarrow> 's"
     and initial :: "'s"
     and final :: "'s \<Rightarrow> bool"
 begin
 
-fun trace_enabled :: "'s \<Rightarrow> 'rv trace \<Rightarrow> bool" where
+fun trace_enabled :: "'s \<Rightarrow> ('abort, 'barrier, 'cache_op, 'fault, 'tlb_op, 'tstart, 'tend, 'mem_acc, 'pa, 'addr_space, 'rv) event list \<Rightarrow> bool" where
   "trace_enabled s [] = True"
 | "trace_enabled s (e # t) = (enabled s e \<and> trace_enabled (step s e) t)"
 
-abbreviation run :: "'s \<Rightarrow> 'rv trace \<Rightarrow> 's" where "run s t \<equiv> foldl step s t"
+abbreviation run :: "'s \<Rightarrow> ('abort, 'barrier, 'cache_op, 'fault, 'tlb_op, 'tstart, 'tend, 'mem_acc, 'pa, 'addr_space, 'rv) event list \<Rightarrow> 's" where "run s t \<equiv> foldl step s t"
 
-definition accepts_from :: "'s \<Rightarrow> 'rv trace \<Rightarrow> bool" where
+definition accepts_from :: "'s \<Rightarrow> ('abort, 'barrier, 'cache_op, 'fault, 'tlb_op, 'tstart, 'tend, 'mem_acc, 'pa, 'addr_space, 'rv) event list \<Rightarrow> bool" where
   "accepts_from s t \<equiv> trace_enabled s t \<and> final (run s t)"
 
 abbreviation "accepts \<equiv> accepts_from initial"
@@ -280,16 +280,16 @@ definition accessed_caps where
 abbreviation (in Capability_ISA) "tagged_initial_caps \<equiv> {c \<in> initial_caps. is_tagged_method CC c}"
 
 locale Cap_Axiom_Automaton = Capability_ISA CC ISA initial_caps
-  for CC :: "'cap Capability_class" and ISA :: "('cap, 'regval, 'instr, 'e) isa"
+  for CC :: "'cap Capability_class" and ISA :: "('cap, 'abort, 'barrier, 'cache_op, 'fault, 'tlb_op, 'tstart, 'tend, 'mem_acc, 'pa::len, 'addr_space, 'regval, 'instr, 'e) isa"
     and initial_caps :: "'cap set" +
-  fixes enabled :: "('cap, 'regval) axiom_state \<Rightarrow> 'regval event \<Rightarrow> bool"
+  fixes enabled :: "('cap, 'regval) axiom_state \<Rightarrow> ('abort, 'barrier, 'cache_op, 'fault, 'tlb_op, 'tstart, 'tend, 'mem_acc, ('pa::len) word, 'addr_space, 'regval) event \<Rightarrow> bool"
     and use_mem_caps :: bool
 begin
 
 definition accessible_regs :: "('cap, 'regval) axiom_state \<Rightarrow> register_name set" where
   "accessible_regs s = {r. (r \<in> PCC ISA \<union> IDC ISA \<longrightarrow> r \<notin> written_regs s) \<and> (r \<in> read_privileged_regs ISA \<longrightarrow> system_reg_access s)}"
 
-definition axiom_step :: "('cap, 'regval) axiom_state \<Rightarrow> 'regval event \<Rightarrow> ('cap, 'regval) axiom_state" where
+definition axiom_step :: "('cap, 'regval) axiom_state \<Rightarrow> ('abort, 'barrier, 'cache_op, 'fault, 'tlb_op, 'tstart, 'tend, 'mem_acc, ('pa::len) word, 'addr_space, 'regval) event \<Rightarrow> ('cap, 'regval) axiom_state" where
   "axiom_step s e = \<lparr>accessed_reg_caps = accessed_reg_caps s \<union> accessed_reg_caps_of_ev (accessible_regs s) e,
                      mem_cap_loads = mem_cap_loads s \<union> mem_cap_loads_of_ev e,
                      system_reg_access = system_reg_access s \<or> allows_system_reg_access (accessible_regs s) e,
@@ -303,7 +303,7 @@ lemma step_selectors[simp]:
   "system_reg_access (axiom_step s e) \<longleftrightarrow> system_reg_access s \<or> allows_system_reg_access (accessible_regs s) e"
   "read_from_KCC (axiom_step s e) = read_from_KCC s \<union> {v. \<exists>r \<in> KCC ISA. e = E_read_reg r v}"
   "written_regs (axiom_step s e) = written_regs s \<union> {r. \<exists>v c. e = E_write_reg r v \<and> c \<in> caps_of_regval ISA v \<and> is_tagged_method CC c}"
-  by (auto simp: axiom_step_def accessed_mem_caps_def accessed_mem_caps_snd_mem_cap_loads_of_ev)
+  by (auto simp: axiom_step_def accessed_mem_caps_def image_Un)
 
 abbreviation "initial \<equiv> \<lparr>accessed_reg_caps = {}, mem_cap_loads = {}, system_reg_access = False, read_from_KCC = {}, written_regs = {}\<rparr>"
 
@@ -313,7 +313,7 @@ lemma accessible_regs_initial_iff[simp]:
 
 sublocale Deterministic_Automaton enabled axiom_step initial "\<lambda>_. True" .
 
-fun holds_along_trace :: "(('cap, 'regval) axiom_state \<Rightarrow> 'regval event \<Rightarrow> bool) \<Rightarrow> ('cap, 'regval) axiom_state \<Rightarrow> 'regval trace \<Rightarrow> bool" where
+fun holds_along_trace :: "(('cap, 'regval) axiom_state \<Rightarrow> ('abort, 'barrier, 'cache_op, 'fault, 'tlb_op, 'tstart, 'tend, 'mem_acc, ('pa::len) word, 'addr_space, 'regval) event \<Rightarrow> bool) \<Rightarrow> ('cap, 'regval) axiom_state \<Rightarrow> ('abort, 'barrier, 'cache_op, 'fault, 'tlb_op, 'tstart, 'tend, 'mem_acc, ('pa::len) word, 'addr_space, 'regval) event list \<Rightarrow> bool" where
   "holds_along_trace P s (e # t) \<longleftrightarrow> P s e \<and> holds_along_trace P (axiom_step s e) t"
 | "holds_along_trace P s [] \<longleftrightarrow> True"
 
@@ -441,26 +441,22 @@ definition non_cap_reg :: "('regstate, 'regval, 'a) register_ref \<Rightarrow> b
      (\<forall>rv v. of_regval r rv = Some v \<longrightarrow> caps_of_regval ISA rv = {}) \<and>
      (\<forall>v. caps_of_regval ISA (regval_of r v) = {})"
 
-fun non_cap_event :: "'regval event \<Rightarrow> bool" where
+fun non_cap_event :: "('abort, 'barrier, 'cache_op, 'fault, 'tlb_op, 'tstart, 'tend, 'mem_acc, ('pa::len) word, 'addr_space, 'regval) event \<Rightarrow> bool" where
   "non_cap_event (E_read_reg r v) = (r \<notin> PCC ISA \<union> IDC ISA \<union> KCC ISA \<union> read_privileged_regs ISA \<and> caps_of_regval ISA v = {})"
 | "non_cap_event (E_write_reg r v) = (r \<notin> PCC ISA \<union> IDC ISA \<union> KCC ISA \<union> write_privileged_regs ISA \<and> caps_of_regval ISA v = {})"
-| "non_cap_event (E_read_memt _ _ _ _) = False"
-| "non_cap_event (E_read_mem _ _ _ _) = False"
-| "non_cap_event (E_write_memt _ _ _ _ _ _) = False"
-| "non_cap_event (E_write_mem _ _ _ _ _) = False"
+| "non_cap_event (E_mem_read _ _) = False"
+| "non_cap_event (E_mem_write _ _ _ _) = False"
 | "non_cap_event _ = True"
 
-fun non_mem_event :: "'regval event \<Rightarrow> bool" where
-  "non_mem_event (E_read_memt _ _ _ _) = False"
-| "non_mem_event (E_read_mem _ _ _ _) = False"
-| "non_mem_event (E_write_memt _ _ _ _ _ _) = False"
-| "non_mem_event (E_write_mem _ _ _ _ _) = False"
+fun non_mem_event :: "('abort, 'barrier, 'cache_op, 'fault, 'tlb_op, 'tstart, 'tend, 'mem_acc, ('pa::len) word, 'addr_space, 'regval) event \<Rightarrow> bool" where
+  "non_mem_event (E_mem_read _ _) = False"
+| "non_mem_event (E_mem_write _ _ _ _) = False"
 | "non_mem_event _ = True"
 
-definition non_cap_trace :: "'regval trace \<Rightarrow> bool" where
+definition non_cap_trace :: "('abort, 'barrier, 'cache_op, 'fault, 'tlb_op, 'tstart, 'tend, 'mem_acc, ('pa::len) word, 'addr_space, 'regval) event list \<Rightarrow> bool" where
   "non_cap_trace t \<equiv> (\<forall>e \<in> set t. non_cap_event e)"
 
-definition non_mem_trace :: "'regval trace \<Rightarrow> bool" where
+definition non_mem_trace :: "('abort, 'barrier, 'cache_op, 'fault, 'tlb_op, 'tstart, 'tend, 'mem_acc, ('pa::len) word, 'addr_space, 'regval) event list \<Rightarrow> bool" where
   "non_mem_trace t \<equiv> (\<forall>e \<in> set t. non_mem_event e)"
 
 lemma non_cap_trace_Nil[intro, simp]:
@@ -509,10 +505,10 @@ lemma non_cap_trace_run_inv:
   using assms
   by (induction t) (auto simp: non_cap_event_axiom_step_inv)
 
-definition non_cap_exp :: "('regval, 'a, 'exception) monad \<Rightarrow> bool" where
+definition non_cap_exp :: "('abort, 'barrier, 'cache_op, 'fault, 'tlb_op, 'tstart, 'tend, 'mem_acc, ('pa::len) word, 'addr_space, 'regval, 'a, 'exception) monad \<Rightarrow> bool" where
   "non_cap_exp m = (\<forall>t m'. (m, t, m') \<in> Traces \<longrightarrow> (non_cap_trace t \<or> (\<exists>t' r v msg. t = t' @ [E_read_reg r v] \<and> r \<notin> special_reg_names \<and> non_cap_trace t' \<and> m' = Fail msg)))"
 
-definition non_mem_exp :: "('regval, 'a, 'exception) monad \<Rightarrow> bool" where
+definition non_mem_exp :: "('abort, 'barrier, 'cache_op, 'fault, 'tlb_op, 'tstart, 'tend, 'mem_acc, ('pa::len) word, 'addr_space, 'regval, 'a, 'exception) monad \<Rightarrow> bool" where
   "non_mem_exp m = (\<forall>t m'. (m, t, m') \<in> Traces \<longrightarrow> non_mem_trace t)"
 
 lemma non_cap_exp_Traces_cases:
@@ -842,10 +838,10 @@ lemma non_mem_exp_if_no_asm:
 
 lemma non_cap_exp_read_non_cap_reg:
   assumes "non_cap_reg r" and "name r \<notin> read_privileged_regs ISA"
-  shows "non_cap_exp (read_reg r :: ('regval, 'r, 'exception) monad)"
+  shows "non_cap_exp (read_reg r :: ('abort, 'barrier, 'cache_op, 'fault, 'tlb_op, 'tstart, 'tend, 'mem_acc, ('pa::len) word, 'addr_space, 'regval, 'r, 'exception) monad)"
 proof -
   have "non_cap_trace t \<or> (\<exists>v msg. t = [E_read_reg (name r) v] \<and> name r \<notin> special_reg_names \<and> m' = Fail msg)"
-    if "(read_reg r, t, m' :: ('regval, 'r, 'exception) monad) \<in> Traces" for t m'
+    if "(read_reg r, t, m' :: ('abort, 'barrier, 'cache_op, 'fault, 'tlb_op, 'tstart, 'tend, 'mem_acc, ('pa::len) word, 'addr_space, 'regval, 'r, 'exception) monad) \<in> Traces" for t m'
     using that assms
     by (auto simp: read_reg_def non_cap_exp_def non_cap_reg_def elim!: Read_reg_TracesE split: option.splits)
   then show ?thesis
@@ -1216,7 +1212,7 @@ method derivable_capsI uses intro elim simp assms =
 end
 
 locale Write_Cap_Automaton = Capability_ISA CC ISA initial_caps
-  for CC :: "'cap Capability_class" and ISA :: "('cap, 'regval, 'instr, 'e) isa"
+  for CC :: "'cap Capability_class" and ISA :: "('cap, 'abort, 'barrier, 'cache_op, 'fault, 'tlb_op, 'tstart, 'tend, 'mem_acc, 'pa::len, 'addr_space, 'regval, 'instr, 'e) isa"
     and initial_caps :: "'cap set" +
   fixes ex_traces :: bool and use_mem_caps :: bool
     and invoked_code_caps :: "'cap set"
@@ -1296,7 +1292,7 @@ definition is_invoked_data_cap where
       is_indirectly_invoked_single_data_cap c s \<or>
       is_indirectly_invoked_pair_data_cap c s)"
 
-fun enabled :: "('cap, 'regval) axiom_state \<Rightarrow> 'regval event \<Rightarrow> bool" where
+fun enabled :: "('cap, 'regval) axiom_state \<Rightarrow> ('abort, 'barrier, 'cache_op, 'fault, 'tlb_op, 'tstart, 'tend, 'mem_acc, ('pa::len) word, 'addr_space, 'regval) event \<Rightarrow> bool" where
   "enabled s (E_write_reg r v) \<longleftrightarrow>
      (r \<in> write_privileged_regs ISA \<longrightarrow> (system_reg_access s \<or> r \<in> write_exception_regs ISA \<and> ex_traces)) \<and>
      (\<forall>c. (c \<in> caps_of_regval ISA v \<and> is_tagged_method CC c)
@@ -1306,9 +1302,15 @@ fun enabled :: "('cap, 'regval) axiom_state \<Rightarrow> 'regval event \<Righta
           (is_invoked_code_cap c s \<and> r \<in> PCC ISA) \<or>
           (is_invoked_data_cap c s \<and> r \<in> IDC ISA)))"
 | "enabled s (E_read_reg r v) = (r \<in> read_privileged_regs ISA \<longrightarrow> (system_reg_access s \<or> r \<in> read_exception_regs ISA \<and> ex_traces))"
-| "enabled s (E_write_memt _ addr sz bytes tag _) =
-     (\<forall>c.  cap_of_mem_bytes_method CC bytes tag = Some c \<and> is_tagged_method CC c \<longrightarrow> c \<in> derivable (initial_caps \<union> accessed_caps (use_mem_caps \<and> invoked_indirect_caps = {}) s))"
+| "enabled s (E_mem_write req bytes tags r) =
+     (\<forall>addr sz c. writes_mem_cap CC (E_mem_write req bytes tags r :: ('abort, 'barrier, 'cache_op, 'fault, 'tlb_op, 'tstart, 'tend, 'mem_acc, ('pa::len) word, 'addr_space, 'regval) event) = Some (addr, sz, c) \<longrightarrow> c \<in> derivable (initial_caps \<union> accessed_caps (use_mem_caps \<and> invoked_indirect_caps = {}) s))"
 | "enabled s _ = True"
+
+lemma enabled_writes_mem_capD:
+  assumes "enabled s e" and "writes_mem_cap CC e = Some (addr, sz, c)"
+  shows "c \<in> derivable (initial_caps \<union> accessed_caps (use_mem_caps \<and> invoked_indirect_caps = {}) s)"
+  using assms
+  by (cases e) (auto simp: writes_mem_cap_def)
 
 lemma enabled_E_write_reg_cases:
   assumes "enabled s (E_write_reg r v)"
@@ -1355,8 +1357,8 @@ locale Write_Cap_Automaton_For_Trace = Write_Cap_Automaton
     and invoked_data_caps = "trace_invokes_data_caps ISA t"
     and invoked_indirect_caps = "trace_invokes_indirect_caps ISA t" +
   Capability_ISA_Fixed_Translation CC ISA initial_caps translation_assms
-  for t :: "('regval, 'instr) isa_trace"
-  and translation_assms :: "'regval event \<Rightarrow> bool"
+  for t :: "('abort, 'barrier, 'cache_op, 'fault, 'tlb_op, 'tstart, 'tend, 'mem_acc, 'pa::len, 'addr_space, 'regval, 'instr) isa_trace"
+  and translation_assms :: "('abort, 'barrier, 'cache_op, 'fault, 'tlb_op, 'tstart, 'tend, 'mem_acc, ('pa::len) word, 'addr_space, 'regval) event \<Rightarrow> bool"
 begin
 
 lemma is_invoked_indirect_sentry_at_idx_iff_run:
@@ -1448,9 +1450,20 @@ proof -
     qed auto
   qed
   show "store_cap_mem_axiom CC ISA initial_caps n t"
-    using t
-    unfolding accepts_from_iff_all_enabled_final store_cap_mem_axiom_def
-    by (auto simp: cap_derivable_iff_derivable writes_mem_cap_Some_iff)
+    unfolding store_cap_mem_axiom_def
+  proof (intro allI impI, elim conjE)
+    fix i c addr sz
+    assume i: "i < n" and w: "writes_mem_cap_at_idx CC i t = Some (addr, sz, c)"
+    then have len: "i < length (trace t)" and w': "writes_mem_cap CC (trace t ! i) = Some (addr, sz, c)"
+      by auto
+    have "enabled (run initial (take i (trace t))) (trace t ! i)"
+      using t i len
+      unfolding accepts_from_iff_all_enabled_final
+      by auto
+    from enabled_writes_mem_capD[OF this w']
+    show "cap_derivable CC (initial_caps \<union> available_caps CC ISA i t) c"
+      by (auto simp: cap_derivable_iff_derivable)
+  qed
 qed
 
 end
@@ -1459,15 +1472,15 @@ locale Cap_Axiom_Assm_Automaton =
   Capability_Invariant_ISA CC ISA initial_caps cap_invariant +
   Cap_Axiom_Automaton CC ISA initial_caps enabled use_mem_caps +
   Wellformed_Traces wellformed_ev is_isa_exception
-  for CC :: "'cap Capability_class" and ISA :: "('cap, 'regval, 'instr, 'e) isa"
+  for CC :: "'cap Capability_class" and ISA :: "('cap, 'abort, 'barrier, 'cache_op, 'fault, 'tlb_op, 'tstart, 'tend, 'mem_acc, 'pa::len, 'addr_space, 'regval, 'instr, 'e) isa"
     and initial_caps :: "'cap set"
     and cap_invariant :: "'cap \<Rightarrow> bool"
-    and enabled :: "('cap, 'regval) axiom_state \<Rightarrow> 'regval event \<Rightarrow> bool"
+    and enabled :: "('cap, 'regval) axiom_state \<Rightarrow> ('abort, 'barrier, 'cache_op, 'fault, 'tlb_op, 'tstart, 'tend, 'mem_acc, ('pa::len) word, 'addr_space, 'regval) event \<Rightarrow> bool"
     and use_mem_caps :: bool
-    and wellformed_ev :: "'regval event \<Rightarrow> bool"
+    and wellformed_ev :: "('abort, 'barrier, 'cache_op, 'fault, 'tlb_op, 'tstart, 'tend, 'mem_acc, ('pa::len) word, 'addr_space, 'regval) event \<Rightarrow> bool"
     and is_isa_exception :: "'e \<Rightarrow> bool" +
   fixes ex_traces :: bool
-    and ev_assms :: "('cap, 'regval) axiom_state \<Rightarrow> 'regval event \<Rightarrow> bool"
+    and ev_assms :: "('cap, 'regval) axiom_state \<Rightarrow> ('abort, 'barrier, 'cache_op, 'fault, 'tlb_op, 'tstart, 'tend, 'mem_acc, ('pa::len) word, 'addr_space, 'regval) event \<Rightarrow> bool"
   assumes non_cap_event_enabled: "\<And>e. non_cap_event e \<Longrightarrow> enabled s e"
     and read_non_special_regs_enabled: "\<And>r v. r \<notin> PCC ISA \<union> IDC ISA \<union> KCC ISA \<union> read_privileged_regs ISA \<Longrightarrow> enabled s (E_read_reg r v)"
 begin
@@ -1478,16 +1491,16 @@ definition accessed_caps_invariant :: "('cap, 'regval) axiom_state \<Rightarrow>
   "accessed_caps_invariant s \<equiv>
      (\<forall>c \<in> initial_caps \<union> accessed_caps use_mem_caps s. is_tagged_method CC c \<longrightarrow> cap_invariant c)"
 
-definition accessed_caps_trace_invariant :: "('cap, 'regval) axiom_state \<Rightarrow> 'regval event list \<Rightarrow> bool" where
+definition accessed_caps_trace_invariant :: "('cap, 'regval) axiom_state \<Rightarrow> ('abort, 'barrier, 'cache_op, 'fault, 'tlb_op, 'tstart, 'tend, 'mem_acc, ('pa::len) word, 'addr_space, 'regval) event list \<Rightarrow> bool" where
   "accessed_caps_trace_invariant s t \<equiv> (\<forall>i \<le> length t. accessed_caps_invariant (run s (take i t)))"
 
-fun pre_inv_trace_assms :: "('cap, 'regval) axiom_state \<Rightarrow> nat \<Rightarrow> 'regval event list \<Rightarrow> bool" where
+fun pre_inv_trace_assms :: "('cap, 'regval) axiom_state \<Rightarrow> nat \<Rightarrow> ('abort, 'barrier, 'cache_op, 'fault, 'tlb_op, 'tstart, 'tend, 'mem_acc, ('pa::len) word, 'addr_space, 'regval) event list \<Rightarrow> bool" where
   "pre_inv_trace_assms s (Suc n) (e # t) =
      (accessed_caps_invariant s \<and> ev_assms s e \<and> wellformed_ev e \<and> pre_inv_trace_assms (axiom_step s e) n t)"
 | "pre_inv_trace_assms _ 0 t = wellformed_trace t"
 | "pre_inv_trace_assms _ _ _ = False"
 
-definition inv_trace_assms :: "('cap, 'regval) axiom_state \<Rightarrow> 'regval event list \<Rightarrow> bool" where
+definition inv_trace_assms :: "('cap, 'regval) axiom_state \<Rightarrow> ('abort, 'barrier, 'cache_op, 'fault, 'tlb_op, 'tstart, 'tend, 'mem_acc, ('pa::len) word, 'addr_space, 'regval) event list \<Rightarrow> bool" where
   "inv_trace_assms s t \<equiv> accessed_caps_trace_invariant s t \<and> trace_assms s t \<and> wellformed_trace t"
 
 lemma inv_trace_assms_trace_assms[simp, accessible_regsE, derivable_capsE]:
@@ -1526,7 +1539,7 @@ lemma pre_inv_trace_assms_iff:
 
 lemma pre_inv_trace_assms_Nil[simp]:
   "pre_inv_trace_assms s n [] \<longleftrightarrow> n = 0"
-  by (induction s n "[] :: 'regval trace" rule: pre_inv_trace_assms.induct) auto
+  by (induction s n "[] :: ('abort, 'barrier, 'cache_op, 'fault, 'tlb_op, 'tstart, 'tend, 'mem_acc, ('pa::len) word, 'addr_space, 'regval) event list" rule: pre_inv_trace_assms.induct) auto
 
 lemma pre_inv_trace_assms_accessed_caps_invariant_or_zero:
   "pre_inv_trace_assms s n t \<Longrightarrow> n = 0 \<or> accessed_caps_invariant s"
@@ -1598,7 +1611,7 @@ lemma inv_trace_assms_accessed_caps_invariant:
 
 definition "finished_exception m \<equiv> (\<exists>e. m = Exception e \<and> (is_isa_exception e \<longrightarrow> ex_traces))"
 
-definition finished :: "('regval,'a,'e) monad \<Rightarrow> bool" where
+definition finished :: "('abort, 'barrier, 'cache_op, 'fault, 'tlb_op, 'tstart, 'tend, 'mem_acc, ('pa::len) word, 'addr_space, 'regval, 'a, 'e) monad \<Rightarrow> bool" where
   "finished m = ((\<exists>a. m = Done a) \<or> (\<exists>msg. m = Fail msg) \<or> finished_exception m)"
 
 lemma finishedE:
@@ -1662,7 +1675,7 @@ lemma traces_enabled_accepts_fromI:
   by auto
 
 context
-  fixes t :: "('regval, 'instr) isa_trace"
+  fixes t :: "('abort, 'barrier, 'cache_op, 'fault, 'tlb_op, 'tstart, 'tend, 'mem_acc, 'pa::len, 'addr_space, 'regval, 'instr) isa_trace"
   assumes *: "use_mem_caps \<longleftrightarrow> trace_uses_mem_caps ISA t \<and> trace_invokes_indirect_caps ISA t = {}"
 begin
 
@@ -1764,8 +1777,18 @@ lemma non_cap_exp_trace_enabledI:
 lemma Traces_appendE:
   assumes "(m, t @ t', m') \<in> Traces"
   obtains m'' where "(m, t, m'') \<in> Traces" and "(m'', t', m') \<in> Traces"
-  using assms
-  by (induction t arbitrary: m; fastforce)
+proof -
+  have "\<exists>m''. (m, t, m'') \<in> Traces \<and> (m'', t', m') \<in> Traces"
+  proof (use assms in \<open>induction t arbitrary: m\<close>)
+    case (Cons e t)
+    then obtain m1 where "emitEvent m e = Some m1" and "(m1, t @ t', m') \<in> Traces"
+      unfolding append_Cons by (elim Traces_ConsE) blast
+    with Cons.IH show ?case
+      by (blast intro: Traces.Step)
+  qed (use Traces.Nil in auto)
+  then show thesis
+    using that by blast
+qed
 
 lemma non_cap_exp_traces_enabledI:
   assumes "non_cap_exp m"
@@ -2417,9 +2440,9 @@ end
 locale Cap_Axiom_Inv_Automaton =
   Cap_Axiom_Automaton CC ISA initial_caps enabled use_mem_caps +
   State_Invariant get_regval set_regval invariant inv_regs
-  for CC :: "'cap Capability_class" and ISA :: "('cap, 'regval, 'instr, 'e) isa"
+  for CC :: "'cap Capability_class" and ISA :: "('cap, 'abort, 'barrier, 'cache_op, 'fault, 'tlb_op, 'tstart, 'tend, 'mem_acc, 'pa::len, 'addr_space, 'regval, 'instr, 'e) isa"
     and initial_caps :: "'cap set"
-    and enabled :: "('cap, 'regval) axiom_state \<Rightarrow> 'regval event \<Rightarrow> bool"
+    and enabled :: "('cap, 'regval) axiom_state \<Rightarrow> ('abort, 'barrier, 'cache_op, 'fault, 'tlb_op, 'tstart, 'tend, 'mem_acc, ('pa::len) word, 'addr_space, 'regval) event \<Rightarrow> bool"
     and use_mem_caps :: bool
     and get_regval :: "string \<Rightarrow> 'regstate \<Rightarrow> 'regval option"
     and set_regval :: "string \<Rightarrow> 'regval \<Rightarrow> 'regstate \<Rightarrow> 'regstate option"
@@ -2431,7 +2454,7 @@ begin
 
 definition "isException m \<equiv> (\<exists>e. m = Exception e) \<and> ex_traces"
 
-definition finished :: "('regval,'a,'ex) monad \<Rightarrow> bool" where
+definition finished :: "('abort, 'barrier, 'cache_op, 'fault, 'tlb_op, 'tstart, 'tend, 'mem_acc, ('pa::len) word, 'addr_space, 'regval, 'a, 'ex) monad \<Rightarrow> bool" where
   "finished m = ((\<exists>a. m = Done a) \<or> (\<exists>msg. m = Fail msg) \<or> isException m)"
 
 lemma finishedE:
@@ -2786,14 +2809,14 @@ end
 locale Write_Cap_Assm_Automaton =
   Capability_Invariant_ISA CC ISA initial_caps cap_invariant +
   Write_Cap_Automaton CC ISA initial_caps ex_traces use_mem_caps invoked_code_caps invoked_data_caps invoked_indirect_caps
-  for CC :: "'cap Capability_class" and ISA :: "('cap, 'regval, 'instr, 'e) isa"
+  for CC :: "'cap Capability_class" and ISA :: "('cap, 'abort, 'barrier, 'cache_op, 'fault, 'tlb_op, 'tstart, 'tend, 'mem_acc, 'pa::len, 'addr_space, 'regval, 'instr, 'e) isa"
   and initial_caps :: "'cap set"
   and cap_invariant :: "'cap \<Rightarrow> bool"
   and ex_traces :: bool and use_mem_caps :: bool
   and invoked_code_caps :: "'cap set" and invoked_data_caps :: "'cap set" and invoked_indirect_caps :: "'cap set" +
-  fixes ev_assms :: "('cap, 'regval) axiom_state \<Rightarrow> 'regval event \<Rightarrow> bool"
+  fixes ev_assms :: "('cap, 'regval) axiom_state \<Rightarrow> ('abort, 'barrier, 'cache_op, 'fault, 'tlb_op, 'tstart, 'tend, 'mem_acc, ('pa::len) word, 'addr_space, 'regval) event \<Rightarrow> bool"
   and is_isa_exception :: "'e \<Rightarrow> bool"
-  and wellformed_ev :: "'regval event \<Rightarrow> bool"
+  and wellformed_ev :: "('abort, 'barrier, 'cache_op, 'fault, 'tlb_op, 'tstart, 'tend, 'mem_acc, ('pa::len) word, 'addr_space, 'regval) event \<Rightarrow> bool"
 begin
 
 sublocale Cap_Axiom_Assm_Automaton where enabled = enabled and use_mem_caps = "(use_mem_caps \<and> invoked_indirect_caps = {})"
@@ -2837,33 +2860,38 @@ lemma traces_enabled_write_reg:
   unfolding traces_enabled_def
   by (blast intro: write_reg_trace_enabled trace_enabled_take)
 
-lemma traces_enabled_read_mem[traces_enabledI]:
-  shows "traces_enabled (read_mem BCa BCb rk addr_sz addr sz) s"
-  unfolding read_mem_def read_mem_bytes_def maybe_fail_def
-  by (auto split: option.splits simp: traces_enabled_def elim: Traces_cases intro!: trace_enabled_take)
+lemma traces_enabled_sail_mem_read[traces_enabledI]:
+  "traces_enabled (sail_mem_read req) s"
+  unfolding traces_enabled_def
+  by (auto simp: take_Cons split: nat.splits elim!: sail_mem_read_TracesE)
 
-lemma traces_enabled_read_memt[traces_enabledI]:
-  shows "traces_enabled (read_memt BCa BCb rk addr sz) s"
-  unfolding read_memt_def read_memt_bytes_def maybe_fail_def
-  by (auto split: option.splits simp: traces_enabled_def elim: Traces_cases intro!: trace_enabled_take)
-
-lemma traces_enabled_write_mem[traces_enabledI]:
-  shows "traces_enabled (write_mem BCa BCb wk addr_sz addr sz data) s"
-  unfolding write_mem_def maybe_fail_def
-  by (auto split: option.splits simp: traces_enabled_def elim: Traces_cases intro!: trace_enabled_take)
-
-lemma traces_enabled_write_memt[traces_enabledI]:
-  assumes "\<forall>addr' bytes c r.
-             nat_of_bv BCa addr = Some addr'
-               \<and> mem_bytes_of_bits BCb data = Some bytes
-               \<and> cap_of_mem_bytes_method CC bytes tag = Some c
-               \<and> ev_assms s (E_write_memt wk addr' (nat sz) bytes tag r)
-               \<and> wellformed_ev (E_write_memt wk addr' (nat sz) bytes tag r)
-             \<longrightarrow> c \<in> derivable_caps s"
-  shows "traces_enabled (write_memt BCa BCb wk addr sz data tag) s"
-  using assms
-  unfolding write_memt_def maybe_fail_def derivable_caps_def
-  by (fastforce simp: traces_enabled_def take_Cons split: option.splits nat.splits elim: Traces_cases)
+lemma traces_enabled_sail_mem_write[traces_enabledI]:
+  fixes req :: "(('pa::len) word, 'addr_space, 'mem_acc) Mem_request_generic"
+    and data :: "8 word list" and tags :: "bool list"
+  defines "ev r \<equiv> E_mem_write req data tags r :: ('abort, 'barrier, 'cache_op, 'fault, 'tlb_op, 'tstart, 'tend, 'mem_acc, ('pa::len) word, 'addr_space, 'regval) event"
+  assumes "\<And>addr sz c r.
+             writes_mem_cap CC (ev r) = Some (addr, sz, c) \<Longrightarrow> ev_assms s (ev r) \<Longrightarrow> wellformed_ev (ev r)
+             \<Longrightarrow> c \<in> derivable_caps s"
+  shows "traces_enabled (sail_mem_write req data tags) s"
+  unfolding traces_enabled_def
+proof (intro allI impI, elim conjE sail_mem_write_TracesE)
+  fix t m' n r
+  assume t: "t = [E_mem_write req data tags r]"
+    and n: "n \<le> length t" and pre: "pre_inv_trace_assms s n t"
+  show "trace_enabled s (take n t)"
+  proof (cases n)
+    case (Suc n')
+    with t n pre have ev: "ev_assms s (ev r)" "wellformed_ev (ev r)" and take: "take n t = [ev r]"
+      by (auto simp: ev_def)
+    have "c \<in> derivable (initial_caps \<union> accessed_caps (use_mem_caps \<and> invoked_indirect_caps = {}) s)"
+      if w: "writes_mem_cap CC (ev r) = Some (addr, sz, c)" for addr sz c
+      using assms(2)[OF w ev] w
+      by (auto simp: derivable_caps_def)
+    then show ?thesis
+      unfolding take
+      by (simp add: ev_def)
+  qed simp
+qed simp
 
 end
 
@@ -2874,8 +2902,8 @@ locale Write_Cap_Assm_Automaton_For_Trace = Write_Cap_Assm_Automaton
     and invoked_data_caps = "trace_invokes_data_caps ISA t"
     and invoked_indirect_caps = "trace_invokes_indirect_caps ISA t" +
   Capability_ISA_Fixed_Translation CC ISA initial_caps translation_assms
-  for t :: "('regval, 'instr) isa_trace"
-  and translation_assms :: "'regval event \<Rightarrow> bool" +
+  for t :: "('abort, 'barrier, 'cache_op, 'fault, 'tlb_op, 'tstart, 'tend, 'mem_acc, 'pa::len, 'addr_space, 'regval, 'instr) isa_trace"
+  and translation_assms :: "('abort, 'barrier, 'cache_op, 'fault, 'tlb_op, 'tstart, 'tend, 'mem_acc, ('pa::len) word, 'addr_space, 'regval) event \<Rightarrow> bool" +
   assumes translation_assmsI: "\<And>s e. ev_assms s e \<Longrightarrow> translation_assms e"
 begin
 
@@ -2907,7 +2935,7 @@ end
 (*locale Write_Cap_Inv_Automaton =
   Write_Cap_Automaton CC ISA initial_caps ex_traces use_mem_caps invoked_caps invoked_indirect_caps +
   State_Invariant get_regval set_regval invariant inv_regs
-  for CC :: "'cap Capability_class" and ISA :: "('cap, 'regval, 'instr, 'e) isa"
+  for CC :: "'cap Capability_class" and ISA :: "('cap, 'abort, 'barrier, 'cache_op, 'fault, 'tlb_op, 'tstart, 'tend, 'mem_acc, 'pa::len, 'addr_space, 'regval, 'instr, 'e) isa"
     and initial_caps :: "'cap set"
     and ex_traces :: bool and use_mem_caps :: bool
     and invoked_caps :: "'cap set" and invoked_indirect_caps :: "'cap set"
@@ -2971,12 +2999,11 @@ lemma traces_enabled_reg_axioms:
 
 end*)
 
-fun non_store_event :: "'regval event \<Rightarrow> bool" where
-  "non_store_event (E_write_mem _ paddr sz v _) = False"
-| "non_store_event (E_write_memt _ paddr sz v tag _) = False"
+fun non_store_event :: "('abort, 'barrier, 'cache_op, 'fault, 'tlb_op, 'tstart, 'tend, 'mem_acc, ('pa::len) word, 'addr_space, 'regval) event \<Rightarrow> bool" where
+  "non_store_event (E_mem_write _ _ _ _) = False"
 | "non_store_event _ = True"
 
-abbreviation non_store_trace :: "'regval trace \<Rightarrow> bool" where
+abbreviation non_store_trace :: "('abort, 'barrier, 'cache_op, 'fault, 'tlb_op, 'tstart, 'tend, 'mem_acc, ('pa::len) word, 'addr_space, 'regval) event list \<Rightarrow> bool" where
   "non_store_trace t \<equiv> (\<forall>e \<in> set t. non_store_event e)"
 
 lemma (in Cap_Axiom_Automaton) non_mem_trace_mem_axiomsI:
@@ -3000,9 +3027,9 @@ proof -
 qed
 
 locale Mem_Automaton = Capability_ISA_Fixed_Translation CC ISA initial_caps translation_assms
-  for CC :: "'cap Capability_class" and ISA :: "('cap, 'regval, 'instr, 'e) isa"
+  for CC :: "'cap Capability_class" and ISA :: "('cap, 'abort, 'barrier, 'cache_op, 'fault, 'tlb_op, 'tstart, 'tend, 'mem_acc, 'pa::len, 'addr_space, 'regval, 'instr, 'e) isa"
     and initial_caps :: "'cap set"
-    and translation_assms :: "'regval event \<Rightarrow> bool" +
+    and translation_assms :: "('abort, 'barrier, 'cache_op, 'fault, 'tlb_op, 'tstart, 'tend, 'mem_acc, ('pa::len) word, 'addr_space, 'regval) event \<Rightarrow> bool" +
   fixes is_fetch :: bool and use_mem_caps :: bool
     and load_auth_caps :: "'cap set"
     and invoked_indirect_caps :: "'cap set"
@@ -3048,28 +3075,37 @@ definition access_enabled :: "('cap, 'regval) axiom_state \<Rightarrow> acctype 
 lemmas access_enabled_defs = access_enabled_def authorises_access_def addrs_in_mem_region_def
   has_access_permission_def legal_store_def
 
-fun enabled :: "('cap, 'regval) axiom_state \<Rightarrow> 'regval event \<Rightarrow> bool" where
-  "enabled s (E_write_mem wk paddr sz v r) =
-     (let acctype = if is_translation_event ISA (E_write_mem wk paddr sz v r) then PTW else Store in
-      (\<exists>vaddr. access_enabled s acctype vaddr paddr sz v B0) \<and> legal_store sz v B0)"
-| "enabled s (E_write_memt wk paddr sz v tag r) =
-     (let acctype = if is_translation_event ISA (E_write_memt wk paddr sz v tag r) then PTW else Store in
-      (\<exists>vaddr. access_enabled s acctype vaddr paddr sz v tag) \<and> legal_store sz v tag)"
-| "enabled s (E_read_mem rk paddr sz v) =
-     (let acctype =
-        if is_translation_event ISA (E_read_mem rk paddr sz v) then PTW else
-        if is_fetch then Fetch else
-        Load
-      in
-      (\<exists>vaddr. access_enabled s acctype vaddr paddr sz v B0))"
-| "enabled s (E_read_memt rk paddr sz v_tag) =
-     (let acctype =
-        if is_translation_event ISA (E_read_memt rk paddr sz v_tag) then PTW else
-        if is_fetch then Fetch else
-        Load
-      in
-      (\<exists>vaddr. access_enabled s acctype vaddr paddr sz (fst v_tag) (snd v_tag)))"
-| "enabled s _ = True"
+definition enabled :: "('cap, 'regval) axiom_state \<Rightarrow> ('abort, 'barrier, 'cache_op, 'fault, 'tlb_op, 'tstart, 'tend, 'mem_acc, ('pa::len) word, 'addr_space, 'regval) event \<Rightarrow> bool" where
+  "enabled s e =
+     (case writes_mem_val e of
+        Some (paddr, sz, v, tag) \<Rightarrow>
+          (let acctype = if is_translation_event ISA e then PTW else Store in
+           (\<exists>vaddr. access_enabled s acctype vaddr paddr sz v tag) \<and> legal_store sz v tag)
+      | None \<Rightarrow>
+     (case reads_mem_val e of
+        Some (paddr, sz, v, tag) \<Rightarrow>
+          (let acctype = if is_translation_event ISA e then PTW else if is_fetch then Fetch else Load in
+           (\<exists>vaddr. access_enabled s acctype vaddr paddr sz v tag))
+      | None \<Rightarrow> True))"
+
+lemma enabled_writes_mem_valD:
+  assumes "enabled s e" and "writes_mem_val e = Some (paddr, sz, v, tag)"
+  shows "\<exists>vaddr. access_enabled s (if is_translation_event ISA e then PTW else Store) vaddr paddr sz v tag"
+    and "legal_store sz v tag"
+  using assms
+  by (auto simp: enabled_def)
+
+lemma enabled_reads_mem_valD:
+  assumes "enabled s e" and "reads_mem_val e = Some (paddr, sz, v, tag)"
+  shows "\<exists>vaddr. access_enabled s (if is_translation_event ISA e then PTW else if is_fetch then Fetch else Load) vaddr paddr sz v tag"
+  using assms
+  by (auto simp: enabled_def writes_mem_val_None_if_reads_mem_val_Some)
+
+lemma enabled_if_no_mem_val:
+  assumes "writes_mem_val e = None" and "reads_mem_val e = None"
+  shows "enabled s e"
+  using assms
+  by (simp add: enabled_def)
 
 sublocale Cap_Axiom_Automaton
   where enabled = enabled and use_mem_caps = "(use_mem_caps \<and> invoked_indirect_caps = {})" ..
@@ -3077,7 +3113,7 @@ sublocale Cap_Axiom_Automaton
 lemma non_mem_event_enabledI:
   "enabled s e" if "non_mem_event e"
   using that
-  by (auto elim: non_mem_event.elims)
+  by (intro enabled_if_no_mem_val) (auto elim: non_mem_event.elims)
 
 lemma non_mem_trace_enabledI:
   "trace_enabled s t" if "non_mem_trace t"
@@ -3091,57 +3127,84 @@ locale Mem_Automaton_For_Trace = Mem_Automaton
     and use_mem_caps = "trace_uses_mem_caps ISA t"
     and load_auth_caps = "trace_load_auth_caps ISA t"
     and invoked_indirect_caps = "trace_invokes_indirect_caps ISA t"
-  for t :: "('regval, 'instr) isa_trace"
+  for t :: "('abort, 'barrier, 'cache_op, 'fault, 'tlb_op, 'tstart, 'tend, 'mem_acc, 'pa::len, 'addr_space, 'regval, 'instr) isa_trace"
 begin
+
+lemma accepts_enabled_at_idxI:
+  assumes "accepts (take n (trace t))" and "i < n" and "event_at_idx i t = Some e"
+  shows "enabled (run initial (take i (trace t))) e"
+  using accepts_from_nth_enabledI[OF assms(1), of i] assms(2,3)
+  by (auto simp: min_absorb1)
 
 lemma accepts_store_mem_axiom:
   assumes *: "translation_assms_trace (take n (trace t))" and  **: "accepts (take n (trace t))"
   shows "store_mem_axiom CC ISA initial_caps n t"
-  (* using accepts_from_nth_enabledI[OF **] *)
   unfolding store_mem_axiom_def
-  unfolding writes_mem_val_at_idx_def cap_derivable_iff_derivable
-  unfolding translation_event_at_idx_def
-  apply (rule allI)
-  subgoal for i
-    using accepts_from_nth_enabledI[OF **, of i] fixed_translation[OF *, where i = i]
-    by (fastforce simp: access_enabled_defs bind_eq_Some_conv min_absorb1 elim!: writes_mem_val.elims)
-  done
+proof (intro allI impI, elim conjE, goal_cases)
+  case (1 i paddr sz v tag)
+  then have i: "i < n" and w: "writes_mem_val_at_idx i t = Some (paddr, sz, v, tag)"
+    and nt: "\<not> translation_event_at_idx ISA i t"
+    by auto
+  then obtain e where e: "event_at_idx i t = Some e" and "writes_mem_val e = Some (paddr, sz, v, tag)"
+    and "\<not> is_translation_event ISA e"
+    by (auto simp: writes_mem_val_at_idx_def translation_event_at_idx_def bind_eq_Some_conv)
+  with enabled_writes_mem_valD[OF accepts_enabled_at_idxI[OF ** i e]]
+  obtain vaddr where "access_enabled (run initial (take i (trace t))) Store vaddr paddr sz v tag"
+    by auto
+  then show ?case
+    using fixed_translation[OF *, where i = i] i
+    by (fastforce simp: access_enabled_defs cap_derivable_iff_derivable min_absorb1)
+qed
 
 lemma accepts_store_tag_axiom:
   assumes "accepts (take n (trace t))"
   shows "store_tag_axiom CC ISA n t"
-  using accepts_from_nth_enabledI[OF assms]
-  unfolding store_tag_axiom_def writes_mem_val_at_idx_def
-  by (fastforce simp: access_enabled_defs bind_eq_Some_conv Let_def elim!: writes_mem_val.elims)
+  unfolding store_tag_axiom_def
+proof (intro allI impI, elim conjE)
+  fix i paddr sz v tag
+  assume i: "i < n" and w: "writes_mem_val_at_idx i t = Some (paddr, sz, v, tag)"
+  then obtain e where e: "event_at_idx i t = Some e" and "writes_mem_val e = Some (paddr, sz, v, tag)"
+    by (auto simp: writes_mem_val_at_idx_def bind_eq_Some_conv)
+  with enabled_writes_mem_valD[OF accepts_enabled_at_idxI[OF assms i e]]
+  show "length v = sz \<and> (tag = B0 \<or> tag = B1) \<and> (tag = B1 \<longrightarrow> address_tag_aligned ISA paddr \<and> sz = tag_granule ISA)"
+    by (auto simp: access_enabled_def legal_store_def)
+qed
 
 lemma accepts_load_mem_axiom:
   assumes *: "translation_assms_trace (take n (trace t))" and **: "accepts (take n (trace t))"
   shows "load_mem_axiom CC ISA initial_caps n t"
   unfolding load_mem_axiom_def
-  unfolding reads_mem_val_at_idx_def cap_derivable_iff_derivable
-  unfolding translation_event_at_idx_def
-  apply (rule allI)
-  subgoal for i
-    using accepts_from_nth_enabledI[OF **, of i] fixed_translation[OF *, where i = i]
-    by (auto split: option.splits elim!: reads_mem_val.elims split del: if_split;
-        cases "is_fetch_trace t"; auto simp: access_enabled_defs min_absorb1)
-  done
+proof (intro allI impI, elim conjE, goal_cases)
+  case (1 i paddr sz v tag)
+  then have i: "i < n" and r: "reads_mem_val_at_idx i t = Some (paddr, sz, v, tag)"
+    and nt: "\<not> translation_event_at_idx ISA i t"
+    by auto
+  then obtain e where e: "event_at_idx i t = Some e" and "reads_mem_val e = Some (paddr, sz, v, tag)"
+    and "\<not> is_translation_event ISA e"
+    by (auto simp: reads_mem_val_at_idx_def translation_event_at_idx_def bind_eq_Some_conv)
+  with enabled_reads_mem_valD[OF accepts_enabled_at_idxI[OF ** i e]]
+  obtain vaddr where "access_enabled (run initial (take i (trace t))) (if is_fetch_trace t then Fetch else Load) vaddr paddr sz v tag"
+    by auto
+  then show ?case
+    using fixed_translation[OF *, where i = i] i
+    by (cases "is_fetch_trace t"; fastforce simp: access_enabled_defs cap_derivable_iff_derivable min_absorb1)
+qed
 
 end
 
 locale Mem_Assm_Automaton =
   Capability_Invariant_ISA CC ISA initial_caps cap_invariant +
   Mem_Automaton CC ISA initial_caps translation_assms is_fetch use_mem_caps load_auth_caps invoked_indirect_caps
-  for CC :: "'cap Capability_class" and ISA :: "('cap, 'regval, 'instr, 'e) isa"
+  for CC :: "'cap Capability_class" and ISA :: "('cap, 'abort, 'barrier, 'cache_op, 'fault, 'tlb_op, 'tstart, 'tend, 'mem_acc, 'pa::len, 'addr_space, 'regval, 'instr, 'e) isa"
     and initial_caps :: "'cap set"
     and cap_invariant :: "'cap \<Rightarrow> bool"
-    and translation_assms :: "'regval event \<Rightarrow> bool"
+    and translation_assms :: "('abort, 'barrier, 'cache_op, 'fault, 'tlb_op, 'tstart, 'tend, 'mem_acc, ('pa::len) word, 'addr_space, 'regval) event \<Rightarrow> bool"
     and is_fetch :: bool and ex_traces :: bool and use_mem_caps :: bool
     and load_auth_caps :: "'cap set"
     and invoked_indirect_caps :: "'cap set" +
   fixes is_isa_exception :: "'e \<Rightarrow> bool"
-    and ev_assms :: "('cap, 'regval) axiom_state \<Rightarrow> 'regval event \<Rightarrow> bool"
-    and wellformed_ev :: "'regval event \<Rightarrow> bool"
+    and ev_assms :: "('cap, 'regval) axiom_state \<Rightarrow> ('abort, 'barrier, 'cache_op, 'fault, 'tlb_op, 'tstart, 'tend, 'mem_acc, ('pa::len) word, 'addr_space, 'regval) event \<Rightarrow> bool"
+    and wellformed_ev :: "('abort, 'barrier, 'cache_op, 'fault, 'tlb_op, 'tstart, 'tend, 'mem_acc, ('pa::len) word, 'addr_space, 'regval) event \<Rightarrow> bool"
   assumes translation_assmsI: "\<And>s e. ev_assms s e \<Longrightarrow> translation_assms e"
 begin
 
@@ -3151,12 +3214,11 @@ proof
   fix s e
   assume "non_cap_event e"
   then show "enabled s e"
-    by (cases e) auto
+    by (intro non_mem_event_enabledI non_cap_event_non_mem_event)
 next
   fix s r v
-  assume "r \<notin> PCC ISA \<union> IDC ISA \<union> KCC ISA \<union> read_privileged_regs ISA"
-  then show "enabled s (E_read_reg r v)"
-    by auto
+  show "enabled s (E_read_reg r v)"
+    by (intro enabled_if_no_mem_val) auto
 qed
 
 lemma non_mem_exp_trace_enabledI:
@@ -3173,37 +3235,36 @@ lemma translation_assms_traceI:
   "trace_assms s t \<Longrightarrow> translation_assms_trace t"
   by (induction t arbitrary: s) (auto intro: translation_assmsI)
 
-lemma traces_enabled_Read_mem:
-  assumes "\<And>v. traces_enabled (m v) (axiom_step s (E_read_mem rk paddr sz v))"
-    and "\<And>v. enabled s (E_read_mem rk paddr sz v)"
-  shows "traces_enabled (Read_mem rk paddr sz m) s"
-  using assms
-  by (fastforce simp: traces_enabled_def take_Cons split: nat.splits
-                elim!: Traces_cases[where m = "Read_mem rk paddr sz m"])
+lemma traces_enabled_sail_mem_read:
+  fixes req :: "(('pa::len) word, 'addr_space, 'mem_acc) Mem_request_generic"
+  defines "ev r \<equiv> E_mem_read req r :: ('abort, 'barrier, 'cache_op, 'fault, 'tlb_op, 'tstart, 'tend, 'mem_acc, ('pa::len) word, 'addr_space, 'regval) event"
+  assumes "\<And>r. ev_assms s (ev r) \<Longrightarrow> wellformed_ev (ev r) \<Longrightarrow> enabled s (ev r)"
+  shows "traces_enabled (sail_mem_read req) s"
+  unfolding traces_enabled_def
+proof (intro allI impI, elim conjE sail_mem_read_TracesE)
+  fix t m' n r
+  assume "t = [E_mem_read req r]"
+    and "n \<le> length t" and "pre_inv_trace_assms s n t"
+  then show "trace_enabled s (take n t)"
+    using assms(2)
+    by (cases n) (auto simp: ev_def)
+qed simp
 
-lemma traces_enabled_read_mem:
-  assumes "\<And>paddr v. nat_of_bv BC_addr addr = Some paddr \<Longrightarrow> enabled s (E_read_mem rk paddr (nat sz) v)"
-  shows "traces_enabled (read_mem BC_addr BC_val rk addr_sz addr sz) s"
-  using assms
-  by (auto intro!: traces_enabled_Read_mem traces_enabled_bind
-                   non_cap_expI[THEN non_cap_exp_traces_enabledI]
-      simp: read_mem_def read_mem_bytes_def maybe_fail_def split: option.splits)
-
-lemma traces_enabled_Read_memt:
-  assumes "\<And>v tag. traces_enabled (m (v, tag)) (axiom_step s (E_read_memt rk paddr sz (v, tag)))"
-    and "\<And>v tag. enabled s (E_read_memt rk paddr sz (v, tag))"
-  shows "traces_enabled (Read_memt rk paddr sz m) s"
-  using assms
-  by (fastforce simp: traces_enabled_def take_Cons split: nat.splits
-                elim!: Traces_cases[where m = "Read_memt rk paddr sz m"])
-
-lemma traces_enabled_read_memt:
-  assumes "\<And>paddr v tag. nat_of_bv BC_addr addr = Some paddr \<Longrightarrow> enabled s (E_read_memt rk paddr (nat sz) (v, tag))"
-  shows "traces_enabled (read_memt BC_addr BC_val rk addr sz) s"
-  using assms
-  by (auto intro!: traces_enabled_Read_memt traces_enabled_bind
-                   non_cap_expI[THEN non_cap_exp_traces_enabledI]
-      simp: read_memt_def read_memt_bytes_def maybe_fail_def split: option.splits)
+lemma traces_enabled_sail_mem_write:
+  fixes req :: "(('pa::len) word, 'addr_space, 'mem_acc) Mem_request_generic"
+    and data :: "8 word list" and tags :: "bool list"
+  defines "ev r \<equiv> E_mem_write req data tags r :: ('abort, 'barrier, 'cache_op, 'fault, 'tlb_op, 'tstart, 'tend, 'mem_acc, ('pa::len) word, 'addr_space, 'regval) event"
+  assumes "\<And>r. ev_assms s (ev r) \<Longrightarrow> wellformed_ev (ev r) \<Longrightarrow> enabled s (ev r)"
+  shows "traces_enabled (sail_mem_write req data tags) s"
+  unfolding traces_enabled_def
+proof (intro allI impI, elim conjE sail_mem_write_TracesE)
+  fix t m' n r
+  assume "t = [E_mem_write req data tags r]"
+    and "n \<le> length t" and "pre_inv_trace_assms s n t"
+  then show "trace_enabled s (take n t)"
+    using assms(2)
+    by (cases n) (auto simp: ev_def)
+qed simp
 
 end
 
@@ -3213,7 +3274,7 @@ locale Mem_Assm_Automaton_For_Trace = Mem_Assm_Automaton
     and use_mem_caps = "trace_uses_mem_caps ISA t"
     and load_auth_caps = "trace_load_auth_caps ISA t"
     and invoked_indirect_caps = "trace_invokes_indirect_caps ISA t"
-  for t :: "('regval, 'instr) isa_trace"
+  for t :: "('abort, 'barrier, 'cache_op, 'fault, 'tlb_op, 'tstart, 'tend, 'mem_acc, 'pa::len, 'addr_space, 'regval, 'instr) isa_trace"
 begin
 
 sublocale Mem_Automaton_For_Trace ..
@@ -3237,9 +3298,9 @@ end
 (*locale Mem_Inv_Automaton =
   Mem_Automaton CC ISA initial_caps translation_assms is_fetch use_mem_caps invoked_indirect_caps +
   State_Invariant get_regval set_regval invariant inv_regs
-  for CC :: "'cap Capability_class" and ISA :: "('cap, 'regval, 'instr, 'e) isa"
+  for CC :: "'cap Capability_class" and ISA :: "('cap, 'abort, 'barrier, 'cache_op, 'fault, 'tlb_op, 'tstart, 'tend, 'mem_acc, 'pa::len, 'addr_space, 'regval, 'instr, 'e) isa"
     and initial_caps :: "'cap set"
-    and translation_assms :: "'regval event \<Rightarrow> bool"
+    and translation_assms :: "('abort, 'barrier, 'cache_op, 'fault, 'tlb_op, 'tstart, 'tend, 'mem_acc, ('pa::len) word, 'addr_space, 'regval) event \<Rightarrow> bool"
     and is_fetch :: bool and ex_traces :: bool and use_mem_caps :: bool
     and invoked_indirect_caps :: "'cap set"
     and get_regval :: "string \<Rightarrow> 'regstate \<Rightarrow> 'regval option"

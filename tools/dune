@@ -1,0 +1,14 @@
+; Sail plugin generating Isabelle lemma templates for the t-cheri
+; instantiation of a Sail ISA model.  It must be built against the same
+; libsail as the Sail executable that loads it (see the Makefile).
+
+(env
+ (_
+  (flags
+   (:standard -w -27-32-33-35-37-39-69))))
+
+(executable
+ (name sail_plugin_gen_lemmas)
+ (modes
+  (native plugin))
+ (libraries libsail yojson str))

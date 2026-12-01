@@ -28,22 +28,30 @@ for any ISA satisfying the instruction-local properties, mechanised in the
 
 The other files in the [`model/isabelle`](model/isabelle) directory contain
 proof infrastructure for verifying the instruction-local properties for a
-concrete ISA, and the [`tools`](tools) directory contains a tool for
+concrete ISA, and the [`tools`](tools) directory contains a Sail plugin for
 automatically generating helper lemmas about the bulk of an ISA specification
 written in the [Sail][sail] language.
 
 Run `make` in the top-level directory of this repository to build the lemma
-generation tool and translate the Lem files of the model into Isabelle
-theories.
+generation plugin and translate the Lem files of the model into Isabelle
+theories.  The plugin must be built against the libsail of the Sail
+installation that loads it (`make SAIL_DIR=<sail checkout>`).  It adds a target
+`--gen-lemmas` to Sail, which runs the same rewrites as the Lem backend, so it
+should be invoked with the same files and options as the Lem generation of the
+model, plus `--gen-lemmas-config <arch.json>` (the architecture description),
+`--gen-lemmas-output-dir <dir>` and, optionally, `--gen-lemmas-isa-thy
+<theory>` (the Isabelle theory generated for the model, from which the Isabelle
+names of functions and their arguments are read).
 
 See the [Morello instantiation][sail-morello-proofs] of the model for an
 example of how all these are used.
 
 ## Dependencies
 
-* [Isabelle 2020](https://isabelle.in.tum.de/website-Isabelle2020/index.html)
+* [Isabelle2026](https://isabelle.in.tum.de/)
 * [Lem][lem]
-* [Sail][sail] (last checked with revision `5d18bd95`)
+* [Sail][sail] 0.20.3 or later (using version 2 of its concurrency interface)
+* [Yojson](https://github.com/ocaml-community/yojson) (for the plugin)
 
 ## Licence
 

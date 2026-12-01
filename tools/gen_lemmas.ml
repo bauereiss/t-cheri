@@ -1,36 +1,24 @@
-open Yojson.Basic.Util
+(* Generation of Isabelle lemma templates for the t-cheri instantiation of an
+   ISA model, from the Sail AST after the Lem backend's rewrites (see
+   sail_plugin_gen_lemmas.ml). *)
+
+open Libsail
 open Ast_util
+open Ast_compare
 open Arch
 open Analyse_sail
 open Lemma
 
-let opt_src_dir = ref Filename.current_dir_name
-let opt_out_dir = ref Filename.current_dir_name
+(* Memory accesses are calls of the memory outcomes of the concurrency
+   interface (versions 1 and 2). *)
+let mem_outcomes =
+  List.map mk_id
+    ["sail_mem_read"; "sail_mem_write"; "sail_mem_address_announce"; "sail_mem_write_announce_address"]
 
-let options =
-  Arg.align [
-      ("-src_dir",
-       Arg.String (fun dir -> opt_src_dir := dir),
-       "<dir> Source directory with Sail files");
-      ( "-splice",
-        Arg.String (fun s -> Analyse_sail.opt_splice := s :: !Analyse_sail.opt_splice),
-        "<filename> add functions from file, replacing existing definitions where necessary");
-      ("-out_dir",
-       Arg.String (fun dir -> opt_out_dir := dir),
-       "<dir> Output directory")
-    ]
+let has_mem_eff f = List.exists (fun o -> Effects.has_outcome o f.effects) mem_outcomes
 
-let usage_msg = "usage: gen_lemmas <arch.json>\n"
-
-(* let thy_name = isa_name ^ "_Gen_Lemmas"
-let thy_imports = isa_name ^ "_Instantiation" *)
-
-let has_mem_eff f =
-  let open Ast in
-  let mem_effs = [BE_rmem; BE_rmemt; BE_wmem; BE_wmv; BE_wmvt; BE_eamem] in
-  List.exists (has_effect f.effect) mem_effs
-
-let effectful f = Pretty_print_lem.effectful f.effect
+(* Functions are monadic in the Lem output iff they have side effects. *)
+let effectful f = Effects.effectful f.effects
 let effectful_funs isa =
   Bindings.filter (fun _ f -> effectful f) isa.fun_infos
   |> Bindings.bindings |> List.map fst |> IdSet.of_list
@@ -54,6 +42,8 @@ let get_fun_env isa id =
     Type_check.Env.add_typquant Parse_ast.Unknown f.typquant isa.type_env
   end with _ -> isa.type_env
 let try_destruct_bitvector env typ = try Type_check.destruct_bitvector env typ with _ -> None
+let bitvector_kid env typ =
+  match try_destruct_bitvector env typ with Some (Ast.Nexp_aux (Ast.Nexp_var kid, _)) -> Some kid | _ -> None
 
 let returns_cap isa f = is_cap_typ isa f.ret_typ
 let is_cap_fun isa f = has_mem_eff f || uses isa.cap_regs f || reads isa.read_privileged_regs f || writes isa.write_privileged_regs f
@@ -69,8 +59,24 @@ let mangle_name renames n =
 
 let union_bindings b1 b2 = Bindings.union (fun k x y -> Some y) b1 b2
 let mangle_fun_name ?extra_renames:(extra_renames=Bindings.empty) arch = mangle_name (union_bindings arch.fun_renames extra_renames)
-let mangle_arg_name ?extra_renames:(extra_renames=Bindings.empty) arch = mangle_name (union_bindings arch.arg_renames extra_renames)
-let mangle_reg_ref ?extra_renames:(extra_renames=Bindings.empty) arch n = mangle_name (union_bindings arch.reg_ref_renames extra_renames) (append_id n "_ref")
+(* The name of argument arg of function fid in the generated theory, if known,
+   otherwise an approximation; extra_renames avoids clashes with variables
+   used in the lemma statements. *)
+let mangle_arg_name ?extra_renames:(extra_renames=Bindings.empty) arch fid arg =
+  let default () = mangle_name (union_bindings arch.arg_renames extra_renames) arg in
+  match (Bindings.find_opt fid arch.isa_args, Bindings.find_opt fid arch.fun_infos) with
+  | Some names, Some f when List.length names = List.length f.args -> (
+      match List.find_index (fun (a, _) -> Id.compare a arg = 0) f.args with
+      | Some i ->
+          let n = List.nth names i in
+          if Bindings.mem (mk_id n) extra_renames then n ^ "__arg" else n
+      | None -> default ()
+    )
+  | _ -> default ()
+let mangle_reg_ref ?extra_renames:(extra_renames=Bindings.empty) arch n =
+  match Bindings.find_opt n arch.reg_ref_renames with
+  | Some name -> name
+  | None -> lem_name n ^ "_ref"
 
 let arg_renames ids = List.fold_left (fun rs id -> Bindings.add (mk_id id) (id ^ "__arg") rs) Bindings.empty ids
 
@@ -81,9 +87,9 @@ let get_kid_itself typ = match unaux_typ typ with
   | _ -> None
 
 let format_fun_name arch id = mangle_fun_name arch id
-let format_fun_args ?annot_kids:(annot_kids=false) ?extra_renames:(extra_renames=Bindings.empty) arch f =
+let format_fun_args ?annot_kids:(annot_kids=false) ?extra_renames:(extra_renames=Bindings.empty) arch fid f =
   let format_arg i (id, typ) =
-    let arg = mangle_arg_name ~extra_renames arch id in
+    let arg = mangle_arg_name ~extra_renames arch fid id in
     match get_kid_itself typ with
     | Some kid -> "(" ^ arg ^ " :: " ^ string_of_kid kid ^ "::len itself)"
     | None -> arg
@@ -91,12 +97,12 @@ let format_fun_args ?annot_kids:(annot_kids=false) ?extra_renames:(extra_renames
   String.concat " " (List.mapi format_arg f.args)
 let format_fun_call ?annot_kids:(annot_kids=false) ?extra_renames:(extra_renames=Bindings.empty) arch id f =
   let tannot =
-    match try_destruct_bitvector (get_fun_env arch id) f.ret_typ with
-    | Some (Nexp_aux (Nexp_var kid, _), _) when annot_kids ->
+    match bitvector_kid (get_fun_env arch id) f.ret_typ with
+    | Some kid when annot_kids ->
        " :: " ^ string_of_kid kid ^ "::len word M"
     | _ -> ""
   in
-  format_fun_name arch id ^ " " ^ format_fun_args ~annot_kids ~extra_renames arch f ^ tannot
+  format_fun_name arch id ^ " " ^ format_fun_args ~annot_kids ~extra_renames arch id f ^ tannot
 
 let apply_lemma_override arch id lemma_type lemma =
   match Bindings.find_opt id arch.lemma_overrides with
@@ -115,7 +121,7 @@ let non_cap_exp_lemma isa id : lemma =
   let (f, name, call) = get_fun_info isa id in
   let get_arg_assm i (arg, r) =
     if (is_ref_typ r && not (is_cap_typ isa (base_typ_of isa r))) then
-      ["non_cap_reg " ^ mangle_arg_name isa arg; "name " ^ mangle_arg_name isa arg ^ " \\<notin> privileged_regs"]
+      ["non_cap_reg " ^ mangle_arg_name isa id arg; "name " ^ mangle_arg_name isa id arg ^ " \\<notin> privileged_regs"]
     else []
   in
   let assms = List.concat (List.mapi get_arg_assm f.args) in
@@ -213,36 +219,34 @@ let requirements_alg isa =
   { (Rewriter.pure_exp_alg no_requirements join_requirements) with
     e_id = reg_requirements isa;
     e_app = (fun (id, rs) -> join_fun_arg_requirements isa id rs);
-    e_app_infix = (fun (r1, id, r2) -> join_fun_arg_requirements isa id [r1; r2]);
-    lEXP_memory = (fun (id, rs) -> List.fold_left join_requirements (fun_requirements isa id) rs);
     e_block = (fun rs -> List.fold_right check_requirements rs no_requirements);
     e_loop = (fun (_, _, r_cond, r_body) -> join_requirements r_cond (loop_requirements r_body));
     e_for = (fun (_, r1, r2, r3, _, r_body) -> List.fold_left join_requirements (loop_requirements r_body) [r1; r2; r3]);
-    e_let = (fun (r1, r2) -> check_requirements r1 r2);
+    e_let = (fun (_, r1, r2) -> check_requirements r1 r2);
     e_internal_plet = (fun (r1, r2, r3) -> List.fold_right check_requirements [r1; r2; r3] no_requirements);
     pat_when = (fun (r1, r2, r3) -> List.fold_right check_requirements [r1; r2; r3] no_requirements); }
 
 let exp_requirements isa = Rewriter.fold_exp (requirements_alg isa)
 let pexp_requirements isa = Rewriter.fold_pexp (requirements_alg isa)
 let funcl_requirements isa = function
-  | Ast.FCL_aux (Ast.FCL_Funcl (_, funcl), _) -> pexp_requirements isa funcl
+  | Ast.FCL_aux (Ast.FCL_funcl (_, funcl), _) -> pexp_requirements isa funcl
 
-let add_needed_footprints isa needed_funs = function
-  | Ast.DEF_fundef (Ast.FD_aux (Ast.FD_function (_, _, _, funcls), _)) ->
+let add_needed_footprints isa needed_funs def =
+  match funcls_of_def def with
+  | Some (_, funcls) ->
      let rs = List.map (funcl_requirements isa) funcls in
      let r = List.fold_left join_requirements no_requirements rs in
      IdSet.union needed_funs r.needed_footprints
-  | _ -> needed_funs
+  | None -> needed_funs
 
 let needed_footprints isa =
   let ids = List.fold_left (add_needed_footprints isa) isa.needed_footprints isa.ast.defs in
   (* Add dependencies *)
-  let nodes = List.map (fun id -> Slice.Function id) (IdSet.elements ids) in
-  let module NodeSet = Set.Make(Slice.Node) in
-  let module G = Graph.Make(Slice.Node) in
-  let g = Slice.graph_of_ast isa.ast in
+  let open Callgraph in
+  let nodes = List.map (fun id -> Function id) (IdSet.elements ids) in
+  let g = graph_of_ast isa.ast in
   let nodes' = G.reachable (NodeSet.of_list nodes) NodeSet.empty g in
-  let ids_of_node = function | Slice.Function id -> [id] | _ -> [] in
+  let ids_of_node = function Function id -> [id] | _ -> [] in
   let ids' = List.concat (List.map ids_of_node (NodeSet.elements nodes')) in
   IdSet.union ids (IdSet.inter (IdSet.of_list ids') (effectful_funs isa))
 
@@ -263,7 +267,7 @@ let return_caps_derivable_lemma for_fetch isa id =
   let nonpriv_cap_regs_read = IdSet.inter (IdSet.diff (special_regs isa) (privileged_regs isa)) f.trans_regs_read in
   let cap_regs_read = IdSet.union priv_cap_regs_read nonpriv_cap_regs_read in
   let cap_reg_names = List.map (fun r -> "''" ^ string_of_id r ^ "''") (IdSet.elements cap_regs_read) in
-  let get_arg_assm i (arg, r) = if (is_cap_typ isa (base_typ_of isa r)) then [mangle_arg_name ~extra_renames isa arg ^ " \\<in> derivable_caps s \\<Longrightarrow> "] else [] in
+  let get_arg_assm i (arg, r) = if (is_cap_typ isa (base_typ_of isa r)) then [mangle_arg_name ~extra_renames isa id arg ^ " \\<in> derivable_caps s \\<Longrightarrow> "] else [] in
   let arg_assm = String.concat "" (List.concat (List.mapi get_arg_assm f.args)) in
   let access_assm =
     if IdSet.is_empty cap_regs_read then "" else
@@ -279,6 +283,7 @@ let return_caps_derivable_lemma for_fetch isa id =
   |> apply_lemma_override isa id (if for_fetch && has_override isa id "derivable_caps_fetch" then "derivable_caps_fetch" else "derivable_caps")
 
 let rec arg_assms_of_nc arg_kids nc =
+  let open Ast in
   let opt_binop l op r = match l, r with
     | Some l, Some r -> Some (l ^ " " ^ op ^ " " ^ r)
     | _, _ -> None
@@ -291,27 +296,25 @@ let rec arg_assms_of_nc arg_kids nc =
     | Nexp_minus (n1, n2) -> opt_binop (arg_nexp n1) "-" (arg_nexp n2)
     | _ -> None
   in
+  let arg_typ_arg = function A_aux (A_nexp n, _) -> arg_nexp n | _ -> None in
   match unaux_constraint nc with
-  | NC_equal (n1, n2) -> opt_binop (arg_nexp n1) "=" (arg_nexp n2)
-  | NC_bounded_ge (n1, n2) -> opt_binop (arg_nexp n1) "\\<ge>" (arg_nexp n2)
-  | NC_bounded_gt (n1, n2) -> opt_binop (arg_nexp n1) ">" (arg_nexp n2)
-  | NC_bounded_le (n1, n2) -> opt_binop (arg_nexp n1) "\\<le>" (arg_nexp n2)
-  | NC_bounded_lt (n1, n2) -> opt_binop (arg_nexp n1) "<" (arg_nexp n2)
-  | NC_not_equal (n1, n2) -> opt_binop (arg_nexp n1) "\\<noteq>" (arg_nexp n2)
-  | NC_set (kid, nums) when KBindings.mem kid arg_kids ->
+  | NC_equal (a1, a2) -> opt_binop (arg_typ_arg a1) "=" (arg_typ_arg a2)
+  | NC_not_equal (a1, a2) -> opt_binop (arg_typ_arg a1) "\\<noteq>" (arg_typ_arg a2)
+  | NC_ge (n1, n2) -> opt_binop (arg_nexp n1) "\\<ge>" (arg_nexp n2)
+  | NC_gt (n1, n2) -> opt_binop (arg_nexp n1) ">" (arg_nexp n2)
+  | NC_le (n1, n2) -> opt_binop (arg_nexp n1) "\\<le>" (arg_nexp n2)
+  | NC_lt (n1, n2) -> opt_binop (arg_nexp n1) "<" (arg_nexp n2)
+  | NC_set (n, nums) ->
      let set = "{" ^ String.concat ", " (List.map Nat_big_num.to_string nums) ^ "}" in
-     Some (KBindings.find kid arg_kids ^ " \\<in> " ^ set)
+     Option.map (fun n -> n ^ " \\<in> " ^ set) (arg_nexp n)
   | NC_or (nc1, nc2) -> opt_binop (arg_assms_of_nc arg_kids nc1) "\\<or>" (arg_assms_of_nc arg_kids nc2)
   | NC_and (nc1, nc2) -> opt_binop (arg_assms_of_nc arg_kids nc1) "\\<and>" (arg_assms_of_nc arg_kids nc2)
   | _ -> None
 
-let arg_assms_of_quant_item arg_kids (qi : Ast.quant_item) = match qi with
-  | QI_aux (QI_constraint nc, _) ->
-     constraint_conj nc |> List.map (arg_assms_of_nc arg_kids) |> Util.option_these
-  | _ -> []
-
 let arg_assms_of_typquant arg_kids tq =
-  List.concat (List.map (arg_assms_of_quant_item arg_kids) (quant_items tq))
+  snd (quant_split tq)
+  |> List.concat_map constraint_conj
+  |> List.filter_map (arg_assms_of_nc arg_kids)
 
 let traces_enabled_lemma mem for_fetch isa id =
   let extra_renames = arg_renames ["s"] in
@@ -352,21 +355,21 @@ let traces_enabled_lemma mem for_fetch isa id =
   in
   let cap_arg_assms =
     if has_mem_eff f || writes isa.cap_regs f then
-      List.concat (List.mapi (fun i (a, t) -> if is_cap_typ isa t then [mangle_arg_name ~extra_renames isa a ^ " \\<in> derivable_caps s"] else []) f.args)
+      List.concat (List.mapi (fun i (a, t) -> if is_cap_typ isa t then [mangle_arg_name ~extra_renames isa id a ^ " \\<in> derivable_caps s"] else []) f.args)
     else []
   in
   let add_arg_kid (i, arg_kids, kid_eqs) (arg_id, arg_typ) =
     let new_kid = match Type_check.destruct_numeric arg_typ with
-      | Some ([], _, Nexp_aux (Nexp_var kid, _)) ->
-         Some (kid, mangle_arg_name ~extra_renames isa arg_id)
+      | Some ([], _, Ast.Nexp_aux (Ast.Nexp_var kid, _)) ->
+         Some (kid, mangle_arg_name ~extra_renames isa id arg_id)
       | _ ->
          begin match get_kid_itself arg_typ with
            | Some kid ->
               Some (kid, "int LENGTH(" ^ string_of_kid kid ^ ")")
            | _ ->
-              begin match try_destruct_bitvector env arg_typ with
-                | Some (Nexp_aux (Nexp_var kid, _), _) ->
-                   Some (kid, "int (size " ^ mangle_arg_name ~extra_renames isa arg_id ^ ")")
+              begin match bitvector_kid env arg_typ with
+                | Some kid ->
+                   Some (kid, "int (size " ^ mangle_arg_name ~extra_renames isa id arg_id ^ ")")
                 | _ -> None
               end
          end
@@ -382,12 +385,12 @@ let traces_enabled_lemma mem for_fetch isa id =
   in
   let (_, arg_kids, eq_assms) = List.fold_left add_arg_kid (0, KBindings.empty, []) f.args in
   let arg_assms = cap_arg_assms @ (arg_assms_of_typquant arg_kids f.typquant) in
-  let is_kid_bitvector kid typ = match try_destruct_bitvector env typ with
-    | Some (Nexp_aux (Nexp_var kid', _), _) -> Kid.compare kid kid' = 0
-    | _ -> false
+  let is_kid_bitvector kid typ = match bitvector_kid env typ with
+    | Some kid' -> Kid.compare kid kid' = 0
+    | None -> false
   in
-  let ret_typ_assm = match try_destruct_bitvector env f.ret_typ with
-    | Some (Nexp_aux (Nexp_var kid, _), _)
+  let ret_typ_assm = match bitvector_kid env f.ret_typ with
+    | Some kid
       when KBindings.mem kid arg_kids && not (List.exists (is_kid_bitvector kid) (arg_typs f)) ->
        ["int LENGTH(" ^ string_of_kid kid ^ ") = " ^ KBindings.find kid arg_kids]
     | _ -> []
@@ -440,7 +443,7 @@ let regs_used =
   StringSet.diff (List.fold_left add_used_regs StringSet.empty fun_infos) conf_regs *)
 
 let non_cap_regs_lemma isa : lemma =
-  let regs = State.find_registers isa.ast.defs |> List.map snd |> IdSet.of_list in
+  let regs = State.find_registers isa.ast.defs |> List.map (fun (_, id, _) -> id) |> IdSet.of_list in
   let non_cap_regs = IdSet.elements (IdSet.diff regs isa.cap_regs) in
   let stmts = List.map (fun r -> "non_cap_reg " ^ mangle_reg_ref isa r) non_cap_regs in
   { name = "non_cap_regsI"; attrs = "[intro, simp]";
@@ -448,7 +451,7 @@ let non_cap_regs_lemma isa : lemma =
     proof = "(auto simp: non_cap_reg_def register_defs)" }
 
 let read_non_cap_regs_lemma isa : lemma =
-  let regs = State.find_registers isa.ast.defs |> List.map snd |> IdSet.of_list in
+  let regs = State.find_registers isa.ast.defs |> List.map (fun (_, id, _) -> id) |> IdSet.of_list in
   let non_cap_regs = IdSet.elements (IdSet.diff regs (IdSet.union isa.cap_regs isa.read_privileged_regs)) in
   let stmts = List.map (fun r -> "non_cap_exp (read_reg " ^ mangle_reg_ref isa r ^ ")") non_cap_regs in
   { name = "non_cap_exp_read_non_cap_regs"; attrs = "[non_cap_expI]";
@@ -456,7 +459,7 @@ let read_non_cap_regs_lemma isa : lemma =
     proof = "(intro non_cap_exp_read_non_cap_reg non_cap_regsI; auto simp: register_defs)+" }
 
 let write_non_cap_regs_lemma isa : lemma =
-  let regs = State.find_registers isa.ast.defs |> List.map snd |> IdSet.of_list in
+  let regs = State.find_registers isa.ast.defs |> List.map (fun (_, id, _) -> id) |> IdSet.of_list in
   let non_cap_regs = IdSet.elements (IdSet.diff regs (IdSet.union isa.cap_regs isa.write_privileged_regs)) in
   let stmts = List.map (fun r -> "\\<And>v. non_cap_exp (write_reg " ^ mangle_reg_ref isa r ^ " v)") non_cap_regs in
   { name = "non_cap_exp_write_non_cap_regs"; attrs = "[non_cap_expI]";
@@ -526,7 +529,7 @@ let preserves_invariant_lemma isa id =
 
 let non_inv_reg_writes_preserve_inv_lemma isa =
   let stmt r = "\\<And>v. runs_preserve_invariant (liftS (write_reg " ^ mangle_reg_ref isa r ^ " v)) cheri_invariant" in
-  let regs = State.find_registers isa.ast.defs |> List.map snd |> List.filter (fun r -> not (IdSet.mem r isa.inv_regs)) in
+  let regs = State.find_registers isa.ast.defs |> List.map (fun (_, id, _) -> id) |> List.filter (fun r -> not (IdSet.mem r isa.inv_regs)) in
   let stmts = List.map stmt regs in
   { name = "non_inv_reg_writes_preserve_invariant"; attrs = "";
     assms = []; unfolding = []; using = []; stmts;
@@ -773,50 +776,15 @@ let output_inv_lemmas chan (isa : isa) =
   output_line chan  "";
   output_line chan  "end"
 
-let process_isa file =
-  let isa = load_isa file !opt_src_dir in
-  let out_file name = Filename.concat !opt_out_dir name in
-
-  let chan = open_out (out_file "CHERI_Gen_Lemmas.thy") in
-  output_cap_lemmas chan isa;
+let output_file dir name output isa =
+  let chan = open_out (Filename.concat dir name) in
+  output chan isa;
   flush chan;
-  close_out chan;
+  close_out chan
 
-  let chan = open_out (out_file "CHERI_Cap_Properties.thy") in
-  output_cap_props chan isa;
-  flush chan;
-  close_out chan;
-
-  let chan = open_out (out_file "CHERI_Mem_Properties.thy") in
-  output_mem_props chan isa;
-  flush chan;
-  close_out chan;
-
-  if not (IdSet.is_empty isa.fetch_funs) then begin
-    let chan = open_out (out_file "CHERI_Fetch_Properties.thy") in
-    output_fetch_props chan isa;
-    flush chan;
-    close_out chan
-  end;
-
-  if not (IdSet.is_empty isa.inv_regs) then begin
-    let chan = open_out (out_file "CHERI_Invariant.thy") in
-    output_inv_lemmas chan isa;
-    flush chan;
-    close_out chan
-  end
-
-let main () =
-  let opt_file_arguments = ref [] in
-  Arg.parse options (fun s ->
-      opt_file_arguments := (!opt_file_arguments) @ [s])
-    usage_msg;
-  match !opt_file_arguments with
-  | [file] -> process_isa file
-  | _ -> Arg.usage options usage_msg
-
-let () =
-  try main () with
-  | Reporting.Fatal_error e ->
-     Reporting.print_error e;
-     exit 1
+let output_lemmas out_dir isa =
+  output_file out_dir "CHERI_Gen_Lemmas.thy" output_cap_lemmas isa;
+  output_file out_dir "CHERI_Cap_Properties.thy" output_cap_props isa;
+  output_file out_dir "CHERI_Mem_Properties.thy" output_mem_props isa;
+  if not (IdSet.is_empty isa.fetch_funs) then output_file out_dir "CHERI_Fetch_Properties.thy" output_fetch_props isa;
+  if not (IdSet.is_empty isa.inv_regs) then output_file out_dir "CHERI_Invariant.thy" output_inv_lemmas isa

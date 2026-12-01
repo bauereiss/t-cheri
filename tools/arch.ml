@@ -1,89 +1,162 @@
+(* Description of an ISA model for lemma generation: the analysed Sail AST,
+   plus the architecture-specific information given in a JSON file. *)
+
+open Libsail
 open Ast
 open Ast_defs
 open Ast_util
+open Ast_compare
 open Lemma
 open Yojson.Basic.Util
 
-module StringSet = Set.Make(String)
-module StringMap = Map.Make(String)
+module StringSet = Set.Make (String)
+module StringMap = Map.Make (String)
 
-type isa =
-  { name : string;
-    ast : Type_check.tannot ast;
-    type_env : Type_check.Env.t;
-    fetch_funs : IdSet.t;
-    execute_funs : IdSet.t;
-    cap_regs : IdSet.t;
-    read_privileged_regs : IdSet.t;
-    write_privileged_regs : IdSet.t;
-    read_exception_regs : IdSet.t;
-    write_exception_regs : IdSet.t;
-    system_access_checks : IdSet.t;
-    pcc_regs : IdSet.t;
-    idc_regs : IdSet.t;
-    footprint_regs : IdSet.t;
-    inv_regs : IdSet.t;
-    conf_regs : IdSet.t;
-    cap_types : typ list;
-    fun_infos : Analyse_sail.fun_info Bindings.t;
-    fun_renames : string Bindings.t;
-    arg_renames : string Bindings.t;
-    lemma_overrides : lemma_override StringMap.t Bindings.t;
-    reg_ref_renames : string Bindings.t;
-    skip_funs : IdSet.t;
-    skip_lemmas : StringSet.t Bindings.t;
-    needed_footprints : IdSet.t;
-    invoked_code_reg : string Bindings.t;
-    invoked_data_reg : string Bindings.t;
-    invoked_indirect_reg : string Bindings.t;
-    load_auth : string Bindings.t;
-    load_funs : IdSet.t;
-    cap_load_funs : IdSet.t;
-  }
+type isa = {
+  name : string;
+  ast : Type_check.typed_ast;
+  type_env : Type_check.Env.t;
+  effect_info : Effects.side_effect_info;
+  fetch_funs : IdSet.t;
+  execute_funs : IdSet.t;
+  cap_regs : IdSet.t;
+  read_privileged_regs : IdSet.t;
+  write_privileged_regs : IdSet.t;
+  read_exception_regs : IdSet.t;
+  write_exception_regs : IdSet.t;
+  system_access_checks : IdSet.t;
+  pcc_regs : IdSet.t;
+  idc_regs : IdSet.t;
+  footprint_regs : IdSet.t;
+  inv_regs : IdSet.t;
+  cap_types : typ list;
+  fun_infos : Analyse_sail.fun_info Bindings.t;
+  fun_renames : string Bindings.t;
+  isa_args : string list Bindings.t;
+  arg_renames : string Bindings.t;
+  lemma_overrides : lemma_override StringMap.t Bindings.t;
+  reg_ref_renames : string Bindings.t;
+  skip_funs : IdSet.t;
+  skip_lemmas : StringSet.t Bindings.t;
+  needed_footprints : IdSet.t;
+  invoked_code_reg : string Bindings.t;
+  invoked_data_reg : string Bindings.t;
+  invoked_indirect_reg : string Bindings.t;
+  load_auth : string Bindings.t;
+  load_funs : IdSet.t;
+  cap_load_funs : IdSet.t;
+}
 
 let privileged_regs isa = IdSet.union isa.read_privileged_regs isa.write_privileged_regs
 let special_regs isa = IdSet.union (privileged_regs isa) (IdSet.union isa.pcc_regs isa.idc_regs)
 let write_checked_regs isa =
-  IdSet.union isa.pcc_regs isa.idc_regs
-  |> IdSet.union isa.footprint_regs
-  |> IdSet.union isa.inv_regs
+  IdSet.union isa.pcc_regs isa.idc_regs |> IdSet.union isa.footprint_regs |> IdSet.union isa.inv_regs
+
+(* Identifier mangling of the Lem backend (fix_id in pretty_print_lem.ml, which
+   is part of the Lem plugin and hence not accessible here). *)
+let rec lem_fix_id name =
+  match name with
+  | "as" | "let" | "and" | "in" | "of" | "rec" | "module" | "rename" | "struct" | "end" | "open" | "import" | "include"
+  | "begin" | "val" | "class" | "instance" | "default_instance" | "indreln" | "forall" | "exists" | "inline"
+  | "lem_transform" | "IN" | "MEM" | "declare" | "infix" | "automatic" | "exhaustive" | "inexhaustive" | "ascii_rep"
+  | "compile_message" | "set_flag" | "termination_argument" | "pattern_match" | "right_assoc" | "left_assoc"
+  | "non_assoc" | "non_exec" | "special" | "target_rep" | "target_sorts" | "target_type" | "target_const" | "lemma"
+  | "theorem" | "do" | "witness" | "assert" | "lsl" | "lsr" | "asr" | "type" | "fun" | "function" | "raise" | "try"
+  | "match" | "with" | "check" | "field" | "LT" | "lt" | "lteq" | "GT" | "gt" | "gteq" | "EQ" | "eq" | "neq" | "integer"
+  | "union" | "inter" | "subset" | "zero_extend" | "sign_extend" | "zeros" | "B0" | "B1" | "Nothing" | "Just" | "not"
+  | "sail_unwrap_value" ->
+      name ^ "'"
+  | _ ->
+      if String.contains name '#' then lem_fix_id (String.concat "_" (String.split_on_char '#' name))
+      else if String.contains name '?' then lem_fix_id (String.concat "_pat_" (String.split_on_char '?' name))
+      else if name <> "" && name.[0] >= '0' && name.[0] <= '9' then "v" ^ name ^ "'"
+      else name
+
+let lem_name id = match id with Id_aux (Id s, _) -> lem_fix_id s | _ -> Util.zencode_string (string_of_id id)
 
 let lstrip f s =
-  let rec idx_from i =
-    if i >= String.length s || not (f (String.get s i)) then i else idx_from (i + 1)
-  in
+  let rec idx_from i = if i >= String.length s || not (f (String.get s i)) then i else idx_from (i + 1) in
   let idx = idx_from 0 in
   if idx >= String.length s then "" else String.sub s idx (String.length s - idx)
 
 let rstrip f s =
-  let rec idx_from i =
-    if i < 0 || not (f (String.get s i)) then i else idx_from (i - 1)
-  in
+  let rec idx_from i = if i < 0 || not (f (String.get s i)) then i else idx_from (i - 1) in
   let idx = idx_from (String.length s - 1) in
   if idx < 0 then "" else String.sub s 0 (idx + 1)
 
-let isa_name id =
-  string_of_id id
-  |> String.map (fun c -> if c = '#' then '_' else c)
-  |> lstrip (fun c -> c = '_')
-  |> rstrip (fun c -> c = '_')
+(* Approximation of the Isabelle name of a Sail identifier, used where the
+   generated theory is not available. *)
+let isa_name id = lem_name id |> lstrip (fun c -> c = '_') |> rstrip (fun c -> c = '_')
 
-let load_isa file src_dir =
+(* Read the Isabelle names (and argument names, for non-recursive definitions
+   with a single equation) of the definitions in a theory generated by Lem.
+   Lem precedes each definition with a comment containing its Lem val spec:
+
+     \<comment> \<open>\<open>val NAME : ...\<close>\<close>
+
+     definition ISA_NAME :: ... where
+        \<open> ISA_NAME ARG1 ... ARGn = ...
+
+   The result maps Lem names to Isabelle names and argument lists. *)
+let read_isa_names file =
+  let lines = In_channel.with_open_text file In_channel.input_all |> String.split_on_char '\n' |> Array.of_list in
+  let n = Array.length lines in
+  let val_re = Str.regexp {|^\\<comment> \\<open>\\<open>val \([^ :]+\) :|} in
+  let def_re = Str.regexp {|^\(definition\|fun\|function\|function (sequential,domintros)\) +\([^ ]+\) +::|} in
+  let ident_re = Str.regexp {|^[A-Za-z][A-Za-z0-9_']*$|} in
+  let names = ref StringMap.empty in
+  let rec find_def i =
+    if i >= n || i > 0 && Str.string_match val_re lines.(i) 0 then None
+    else if Str.string_match def_re lines.(i) 0 then Some (i, Str.matched_group 2 lines.(i))
+    else find_def (i + 1)
+  in
+  let args_of isa_name i =
+    (* The first equation, e.g. "     \<open> NAME a b c = (" *)
+    if i + 1 >= n then None
+    else (
+      let eqn = String.trim lines.(i + 1) in
+      let prefix = "\\<open> " ^ isa_name ^ " " in
+      if String.starts_with ~prefix eqn then (
+        let rest = String.sub eqn (String.length prefix) (String.length eqn - String.length prefix) in
+        match String.index_opt rest '=' with
+        | Some j ->
+            let args = String.split_on_char ' ' (String.sub rest 0 j) |> List.filter (fun s -> s <> "") in
+            if List.for_all (fun a -> Str.string_match ident_re a 0) args then Some args else None
+        | None -> None
+      )
+      else if String.starts_with ~prefix:("\\<open> " ^ isa_name ^ " =") eqn then Some []
+      else None
+    )
+  in
+  Array.iteri
+    (fun i line ->
+      if Str.string_match val_re line 0 then (
+        let lem_name = Str.matched_group 1 line in
+        match find_def (i + 1) with
+        | Some (j, isa_name) -> names := StringMap.add lem_name (isa_name, args_of isa_name j) !names
+        | None -> ()
+      )
+    )
+    lines;
+  !names
+
+let load_isa ?isa_thy ~ctx file ast type_env effect_info =
   let to_id json = mk_id (to_string json) in
   let to_idset json = IdSet.of_list (convert_each to_id json) in
-  let optional_idset json = Util.option_default IdSet.empty (to_option to_idset json) in
+  let optional_idset json = Option.value ~default:IdSet.empty (to_option to_idset json) in
   let add_assoc b (key, value) = Bindings.add (mk_id key) value b in
   let to_bindings json = List.fold_left add_assoc Bindings.empty (to_assoc json) in
-  let optional_bindings json = Util.option_default Bindings.empty (to_option to_bindings json) in
+  let optional_bindings json = Option.value ~default:Bindings.empty (to_option to_bindings json) in
   let add_sassoc b (key, value) = StringMap.add key value b in
-  let to_typ json = Initial_check.typ_of_string (to_string json) in
+  let to_typ json = Initial_check.typ_of_string ctx (to_string json) in
   let to_string_list json = convert_each to_string json in
   let to_string_set json = StringSet.of_list (to_string_list json) in
   let to_override json =
-    { name_override = to_option to_string (member "name" json);
+    {
+      name_override = to_option to_string (member "name" json);
       attrs_override = to_option to_string (member "attrs" json);
       assms_override = to_option to_string_list (member "assms" json);
-      extra_assms = Util.option_default [] (to_option to_string_list (member "extra_assms" json));
+      extra_assms = Option.value ~default:[] (to_option to_string_list (member "extra_assms" json));
       stmts_override = to_option to_string_list (member "stmts" json);
       using_override = to_option to_string_list (member "using" json);
       unfolding_override = to_option to_string_list (member "unfolding" json);
@@ -92,85 +165,85 @@ let load_isa file src_dir =
   in
 
   let arch = Yojson.Basic.from_file file in
-  let files =
-    convert_each to_string (member "files" arch)
-    |> List.map (Filename.concat src_dir)
-  in
-  let mutrecs = optional_idset (member "mutrecs" arch) in
-  let (ast, type_env) = Analyse_sail.load_files ~mutrecs files in
-  let ast = match to_option to_assoc (member "slice" arch) with
+  let ast =
+    match to_option to_assoc (member "slice" arch) with
     | Some assoc ->
-       let module NodeSet = Set.Make(Slice.Node) in
-       let module G = Graph.Make(Slice.Node) in
-       let to_node json = Slice.Function (mk_id (to_string json)) in
-       let to_nodeset = function
-         | Some json -> NodeSet.of_list (convert_each to_node json)
-         | None -> NodeSet.empty
-       in
-       let roots = to_nodeset (List.assoc_opt "roots" assoc) in
-       let cuts = to_nodeset (List.assoc_opt "cuts" assoc) in
-       let g = G.prune roots cuts (Slice.graph_of_ast ast) in
-       Slice.filter_ast cuts g ast
+        let open Callgraph in
+        let to_node json = Function (mk_id (to_string json)) in
+        let to_nodeset = function
+          | Some json -> NodeSet.of_list (convert_each to_node json)
+          | None -> NodeSet.empty
+        in
+        let roots = to_nodeset (List.assoc_opt "roots" assoc) in
+        let cuts = to_nodeset (List.assoc_opt "cuts" assoc) in
+        let g = G.prune roots cuts (graph_of_ast ast) in
+        filter_ast cuts g ast
     | None -> ast
   in
-  let fun_infos = Analyse_sail.fun_infos_of_ast type_env ast in
-  let cap_types =
-    convert_each to_typ (member "cap_typs" arch)
-    |> List.map (Type_check.Env.expand_synonyms type_env)
-  in
-  let add_conf_reg rs = function
-    | DEF_reg_dec (DEC_aux (DEC_config (id, _, _), _)) -> IdSet.add id rs
-    | _ -> rs
-  in
-  let conf_regs = List.fold_left add_conf_reg IdSet.empty ast.defs in
-  let cap_regs = match to_option to_idset (member "cap_regs" arch) with
+  let fun_infos = Analyse_sail.fun_infos_of_ast type_env effect_info ast in
+  let cap_types = convert_each to_typ (member "cap_typs" arch) |> List.map (Type_check.Env.expand_synonyms type_env) in
+  let registers = State.find_registers ast.defs in
+  let cap_regs =
+    match to_option to_idset (member "cap_regs" arch) with
     | Some cap_regs -> cap_regs
     | None ->
-       let is_cap_reg (typ, id) =
-         let typ = Type_check.Env.expand_synonyms type_env typ in
-         List.exists (Type_check.alpha_equivalent type_env typ) cap_types
-       in
-       State.find_registers ast.defs |> List.filter is_cap_reg |> List.map snd |> IdSet.of_list
+        let is_cap_reg (typ, id, _) =
+          let typ = Type_check.Env.expand_synonyms type_env typ in
+          List.exists (Type_check.alpha_equivalent type_env typ) cap_types
+        in
+        registers |> List.filter is_cap_reg |> List.map (fun (_, id, _) -> id) |> IdSet.of_list
   in
   let add_overrides (fun_renames, lemma_overrides) (f, overrides) =
-    let (renames, overrides) = List.partition (fun (name, _) -> name = "name") (to_assoc overrides) in
-    let fun_renames = match List.rev renames with
+    let renames, overrides = List.partition (fun (name, _) -> name = "name") (to_assoc overrides) in
+    let fun_renames =
+      match List.rev renames with
       | [] -> fun_renames
       | (_, name') :: _ -> Bindings.add (mk_id f) (to_string name') fun_renames
     in
-    let lemma_overrides = match overrides with
+    let lemma_overrides =
+      match overrides with
       | [] -> lemma_overrides
       | overrides ->
-         let overrides_map = List.fold_left add_sassoc StringMap.empty overrides in
-         Bindings.add (mk_id f) (StringMap.map to_override overrides_map) lemma_overrides
+          let overrides_map = List.fold_left add_sassoc StringMap.empty overrides in
+          Bindings.add (mk_id f) (StringMap.map to_override overrides_map) lemma_overrides
     in
     (fun_renames, lemma_overrides)
   in
-  let (fun_renames, lemma_overrides) = match to_option to_assoc (member "overrides" arch) with
-    | Some assoc ->
-       List.fold_left add_overrides (Bindings.empty, Bindings.empty) assoc
+  let manual_renames, lemma_overrides =
+    match to_option to_assoc (member "overrides" arch) with
+    | Some assoc -> List.fold_left add_overrides (Bindings.empty, Bindings.empty) assoc
     | None -> (Bindings.empty, Bindings.empty)
   in
-  (* Approximate renaming of functions by Lem (unless manually overridden) *)
-  let add_fun_rename (orig_names, fun_renames) id =
-    let name = isa_name id in
-    let fun_renames = match List.filter (fun n -> name = n) orig_names with
-      | names when List.length names > 0 && not (Bindings.mem id fun_renames) ->
-         let name' = name ^ string_of_int (List.length names - 1) in
-         Bindings.add id name' fun_renames
-      | _ -> fun_renames
-    in
-    (name :: orig_names, fun_renames)
+  (* Isabelle names of functions: manual overrides, then names read from the
+     generated theory (if given), then an approximation of Lem's renaming. *)
+  let isa_names = match isa_thy with Some f -> read_isa_names f | None -> StringMap.empty in
+  let fun_ids = Analyse_sail.fun_ids ast in
+  let add_fun_rename (seen, renames, args) id =
+    match StringMap.find_opt (lem_name id) isa_names with
+    | Some (isa_name, isa_args) ->
+        let args = match isa_args with Some a -> Bindings.add id a args | None -> args in
+        (seen, Bindings.add id isa_name renames, args)
+    | None ->
+        let name = isa_name id in
+        let renames =
+          match List.filter (fun n -> name = n) seen with
+          | names when List.length names > 0 -> Bindings.add id (name ^ string_of_int (List.length names - 1)) renames
+          | _ -> renames
+        in
+        (name :: seen, renames, args)
   in
-  let fun_renames = snd (List.fold_left add_fun_rename ([], fun_renames) (Analyse_sail.fun_ids ast)) in
+  let _, fun_renames, isa_args = List.fold_left add_fun_rename ([], Bindings.empty, Bindings.empty) fun_ids in
+  let fun_renames = Bindings.union (fun _ _ manual -> Some manual) fun_renames manual_renames in
   let add_arg_rename id arg_renames = Bindings.add id (string_of_id id ^ "__arg") arg_renames in
   let arg_renames = IdSet.fold add_arg_rename (optional_idset (member "reserved_ids" arch)) Bindings.empty in
   let skip_lemmas = Bindings.map to_string_set (optional_bindings (member "skip_lemmas" arch)) in
   let add_fun_skip f lemmas skips = if StringSet.mem "all" lemmas then IdSet.add f skips else skips in
   let skip_funs = Bindings.fold add_fun_skip skip_lemmas (optional_idset (member "skips" arch)) in
-  { name = to_string (member "name" arch);
+  {
+    name = to_string (member "name" arch);
     ast;
     type_env;
+    effect_info;
     fetch_funs = optional_idset (member "fetch" arch);
     execute_funs = optional_idset (member "execute" arch);
     cap_regs;
@@ -183,10 +256,10 @@ let load_isa file src_dir =
     idc_regs = optional_idset (member "idc" arch);
     footprint_regs = optional_idset (member "footprint_regs" arch);
     inv_regs = optional_idset (member "inv_regs" arch);
-    conf_regs;
     cap_types;
     fun_infos;
     fun_renames;
+    isa_args;
     arg_renames;
     lemma_overrides;
     reg_ref_renames = Bindings.map to_string (optional_bindings (member "reg_ref_renames" arch));

@@ -1,6 +1,20 @@
 open import Pervasives_extra
+open import Machine_word
 open import Sail2_values
-open import Sail2_prompt_monad
+open import Sail2_operators_mwords
+open import Sail2_concurrency_interface_v2
+
+type register_name = string
+
+(* Events, traces and the monad of (version 2 of) Sail's concurrency
+   interface, with physical addresses represented as machine words ('pa is
+   their length).  The remaining type parameters are left to the ISA. *)
+type cevent 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval =
+  event 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc (mword 'pa) 'addr_space 'regval
+type ctrace 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval =
+  list (cevent 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval)
+type cmonad 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval 'a 'e =
+  monad 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc (mword 'pa) 'addr_space 'regval 'a 'e
 
 (* Abstraction of capabilities *)
 
@@ -132,55 +146,80 @@ declare termination_argument cap_derivable_bounded = automatic
    the desired capability. *)
 let cap_derivable C c = (exists n. cap_derivable_bounded n C c)
 
-val reads_from_reg : forall 'regval. event 'regval -> maybe register_name
+val reads_from_reg : forall 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval. cevent 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval -> maybe register_name
 let reads_from_reg e = match e with
   | E_read_reg r _ -> Just r
   | _ -> Nothing
 end
 
-val reads_reg_caps : forall 'regval 'cap. Capability 'cap, SetType 'cap =>
-  ('regval -> set 'cap) -> event 'regval -> set 'cap
+val reads_reg_caps : forall 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval 'cap. Capability 'cap, SetType 'cap =>
+  ('regval -> set 'cap) -> cevent 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval -> set 'cap
 let reads_reg_caps caps_of_regval e = match e with
   | E_read_reg _ v -> Set.filter is_tagged (caps_of_regval v)
   | _ -> Set.empty
 end
 
-val writes_to_reg : forall 'regval. event 'regval -> maybe register_name
+val writes_to_reg : forall 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval. cevent 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval -> maybe register_name
 let writes_to_reg e = match e with
   | E_write_reg r _ -> Just r
   | _ -> Nothing
 end
 
-val writes_reg_caps : forall 'regval 'cap. Capability 'cap, SetType 'cap =>
-  ('regval -> set 'cap) -> event 'regval -> set 'cap
+val writes_reg_caps : forall 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval 'cap. Capability 'cap, SetType 'cap =>
+  ('regval -> set 'cap) -> cevent 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval -> set 'cap
 let writes_reg_caps caps_of_regval e = match e with
   | E_write_reg _ v -> Set.filter is_tagged (caps_of_regval v)
   | _ -> Set.empty
 end
 
-val reads_mem_val : forall 'regval. event 'regval -> maybe (address * nat * list memory_byte * bitU)
+(* Memory events carry their values as byte lists (lowest address first) and
+   the capability tags as a list of booleans (one per capability granule
+   accessed, as requested in the num_tag field of the request).  We present
+   them as lists of memory bytes and a tag bit, as expected by
+   cap_of_mem_bytes.  Accesses transferring no tag are treated as having the
+   tag cleared.  (Accesses transferring more than one tag are not used by the
+   models we consider; their tags are also treated as cleared.) *)
+val bitU_of_tags : list bool -> bitU
+let bitU_of_tags ts = match ts with
+  | [true] -> B1
+  | _ -> B0
+end
+
+val memory_bytes_of_bytes : list (mword ty8) -> list memory_byte
+let memory_bytes_of_bytes bytes = List.map bits_of bytes
+
+val nat_of_pa : forall 'pa. Size 'pa => mword 'pa -> nat
+let nat_of_pa pa = natFromInteger (uint pa)
+
+(* Successful memory reads *)
+val reads_mem_val : forall 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval. Size 'pa =>
+  cevent 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval -> maybe (address * nat * list memory_byte * bitU)
 let reads_mem_val e = match e with
-  | E_read_memt _ addr sz (v, t) -> Just (addr, sz, v, t)
-  | E_read_mem _ addr sz v -> Just (addr, sz, v, B0)
+  | E_mem_read req (Ok (bytes, tags)) ->
+     Just (nat_of_pa req.Mem_request_address, natFromInteger req.Mem_request_size,
+           memory_bytes_of_bytes bytes, bitU_of_tags tags)
   | _ -> Nothing
 end
 
-val reads_mem_cap : forall 'regval 'cap. Capability 'cap =>
-  event 'regval -> maybe (address * nat * 'cap)
+val reads_mem_cap : forall 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval 'cap. Capability 'cap, Size 'pa =>
+  cevent 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval -> maybe (address * nat * 'cap)
 let reads_mem_cap e =
   Maybe.bind (reads_mem_val e) (fun (addr, sz, v, t) ->
   Maybe.bind (cap_of_mem_bytes v t) (fun c ->
   if is_tagged c then Just (addr, sz, c) else Nothing))
 
-val writes_mem_val : forall 'regval. event 'regval -> maybe (address * nat * list memory_byte * bitU)
+(* Memory write requests (regardless of whether they succeed) *)
+val writes_mem_val : forall 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval. Size 'pa =>
+  cevent 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval -> maybe (address * nat * list memory_byte * bitU)
 let writes_mem_val e = match e with
-  | E_write_memt _ addr sz v t _ -> Just (addr, sz, v, t)
-  | E_write_mem _ addr sz v _ -> Just (addr, sz, v, B0)
+  | E_mem_write req bytes tags _ ->
+     Just (nat_of_pa req.Mem_request_address, natFromInteger req.Mem_request_size,
+           memory_bytes_of_bytes bytes, bitU_of_tags tags)
   | _ -> Nothing
 end
 
-val writes_mem_cap : forall 'regval 'cap. Capability 'cap =>
-  event 'regval -> maybe (address * nat * 'cap)
+val writes_mem_cap : forall 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval 'cap. Capability 'cap, Size 'pa =>
+  cevent 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval -> maybe (address * nat * 'cap)
 let writes_mem_cap e =
   Maybe.bind (writes_mem_val e) (fun (addr, sz, v, t) ->
   Maybe.bind (cap_of_mem_bytes v t) (fun c ->

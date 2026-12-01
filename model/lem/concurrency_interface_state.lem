@@ -1,0 +1,73 @@
+(* Sequential state semantics of traces of Sail's concurrency interface.
+
+   This is the analogue of emitEventS/runTraceS in Sail's
+   sail2_state_lifting.lem (which is for the prompt monad), for version 2 of
+   the concurrency interface, using the same
+   sequential_state record (registers, byte-addressed memory, and tags per
+   byte).  Physical addresses are machine words, as in Capabilities.cevent.
+
+   - Register reads must return the current value; register writes update
+     the register state via the given accessors.
+   - Successful memory reads must return the current memory contents.  If a
+     tag was requested (num_tag = 1), the returned tag must be the conjunction
+     of the tags of the bytes read (as in Sail's read_memt_bytesS); otherwise
+     no tag must be returned.
+   - Successful memory writes update the memory contents and set the tag of
+     every byte written to the transferred tag, where the absence of a tag
+     clears the tags (so non-capability writes clear the tags of all granules
+     they touch, as in the v2 interface).
+   - Accesses transferring more than one tag are not supported (they are not
+     used by the models we consider), i.e. they are not allowed by the state.
+   - Failed memory accesses and all other events leave the state unchanged. *)
+
+open import Pervasives_extra
+open import Machine_word
+open import Sail2_values
+open import Sail2_operators_mwords
+open import Sail2_state_monad
+open import Sail2_concurrency_interface_v2
+open import Capabilities
+
+val emitEventS : forall 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval 'regs.
+  Size 'pa, Eq 'regval =>
+  register_accessors 'regs 'regval ->
+  cevent 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval ->
+  sequential_state 'regs -> maybe (sequential_state 'regs)
+let emitEventS ra e s = match e with
+  | E_read_reg r v ->
+     let (read_reg, _) = ra in
+     Maybe.bind (read_reg r s.regstate) (fun v' ->
+     if v' = v then Just s else Nothing)
+  | E_write_reg r v ->
+     let (_, write_reg) = ra in
+     Maybe.bind (write_reg r v s.regstate) (fun rs' ->
+     Just <| s with regstate = rs' |>)
+  | E_mem_read req (Ok (bytes, tags)) ->
+     let addr = nat_of_pa req.Mem_request_address in
+     let sz = natFromInteger req.Mem_request_size in
+     Maybe.bind (get_mem_bytes addr sz s) (fun (bytes', tag') ->
+     if bytes' = memory_bytes_of_bytes bytes &&
+        (if req.Mem_request_num_tag = 0 then tags = []
+         else req.Mem_request_num_tag = 1 && tags = [tag' = B1])
+     then Just s else Nothing)
+  | E_mem_write req bytes tags (Ok _) ->
+     let addr = nat_of_pa req.Mem_request_address in
+     let sz = natFromInteger req.Mem_request_size in
+     if List.length bytes = sz && List.length tags = natFromInteger req.Mem_request_num_tag &&
+        req.Mem_request_num_tag <= 1
+     then Just (put_mem_bytes addr sz (memory_bytes_of_bytes bytes) (bitU_of_tags tags) s)
+     else Nothing
+  | _ -> Just s
+end
+
+val runTraceS : forall 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval 'regs.
+  Size 'pa, Eq 'regval =>
+  register_accessors 'regs 'regval ->
+  ctrace 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval ->
+  sequential_state 'regs -> maybe (sequential_state 'regs)
+let rec runTraceS ra t s = match t with
+  | [] -> Just s
+  | e :: t' -> Maybe.bind (emitEventS ra e s) (runTraceS ra t')
+end
+
+declare {isabelle} termination_argument runTraceS = automatic

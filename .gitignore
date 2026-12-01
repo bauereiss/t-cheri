@@ -4,6 +4,7 @@ _build
 *.thy~
 model/isabelle/Capabilities.thy
 model/isabelle/Cheri_axioms.thy
+model/isabelle/Concurrency_interface_state.thy
 tools/gen_lemmas
 *.thy#
 *.vo

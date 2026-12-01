@@ -1,6 +1,7 @@
 open import Pervasives_extra
 open import Sail2_values
-open import Sail2_prompt_monad
+open import Machine_word
+open import Sail2_concurrency_interface_v2
 open import Sail2_operators
 open import Capabilities
 
@@ -15,113 +16,130 @@ type acctype = Load | Store | Fetch | PTW (* page table walk *)
 
 type trace_kind 'instr = Instr_Trace of 'instr | Fetch_Trace
 
-type isa_trace 'regval 'instr =
-  <| trace : trace 'regval;
+type isa_trace 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval 'instr =
+  <| trace : ctrace 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval;
      trace_kind : trace_kind 'instr |>
 
-type isa 'cap 'regval 'instr 'e =
-  <| instr_sem : 'instr -> monad 'regval unit 'e;
-     instr_fetch : monad 'regval 'instr 'e;
+type isa 'cap 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval 'instr 'e =
+  <| instr_sem : 'instr -> cmonad 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval unit 'e;
+     instr_fetch : cmonad 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval 'instr 'e;
      tag_granule : nat;
      PCC : set register_name;
      KCC : set register_name;
      IDC : set register_name;
      caps_of_regval : 'regval -> set 'cap;
-     trace_uses_mem_caps : isa_trace 'regval 'instr -> bool;
-     trace_load_auth_caps : isa_trace 'regval 'instr -> set 'cap;
-     instr_invokes_indirect_caps : 'instr -> trace 'regval -> set 'cap;
-     instr_invokes_code_caps : 'instr -> trace 'regval -> set 'cap;
-     instr_invokes_data_caps : 'instr -> trace 'regval -> set 'cap;
+     trace_uses_mem_caps : isa_trace 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval 'instr -> bool;
+     trace_load_auth_caps : isa_trace 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval 'instr -> set 'cap;
+     instr_invokes_indirect_caps : 'instr -> ctrace 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval -> set 'cap;
+     instr_invokes_code_caps : 'instr -> ctrace 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval -> set 'cap;
+     instr_invokes_data_caps : 'instr -> ctrace 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval -> set 'cap;
      (* Offsets of code and data capabilities, respectively, loaded via
         points-to-pair indirect sentry capabilities
         (Section C.9.2 of CHERI ISAv8) *)
      indirect_pair_sentry_code_offset : nat;
      indirect_pair_sentry_data_offset : nat;
-     trace_raises_ex : isa_trace 'regval 'instr -> bool;
-     trace_has_assertion_failure : isa_trace 'regval 'instr -> bool;
+     trace_raises_ex : isa_trace 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval 'instr -> bool;
+     trace_has_assertion_failure : isa_trace 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval 'instr -> bool;
      exception_targets : set 'regval -> set 'cap;
      read_privileged_regs : set register_name;
      write_privileged_regs : set register_name;
      read_exception_regs : set register_name;
      write_exception_regs : set register_name;
-     is_translation_event : event 'regval -> bool;
-     translate_address : address -> acctype -> trace 'regval -> maybe address |>
+     is_translation_event : cevent 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval -> bool;
+     translate_address : address -> acctype -> ctrace 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval -> maybe address |>
 
 (* Helper functions *)
 
-val event_at_idx : forall 'regval 'instr. nat -> isa_trace 'regval 'instr -> maybe (event 'regval)
+val event_at_idx : forall 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval 'instr. Size 'pa => nat -> isa_trace 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval 'instr -> maybe (cevent 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval)
 let event_at_idx i t = index t.trace i
 
+val writes_mem_val_at_idx : forall 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval 'instr. Size 'pa => nat -> isa_trace 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval 'instr -> maybe (address * nat * list memory_byte * bitU)
 let writes_mem_val_at_idx i t = Maybe.bind (event_at_idx i t) writes_mem_val
+val writes_mem_cap_at_idx : forall 'cap 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval 'instr. Capability 'cap, Size 'pa => nat -> isa_trace 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval 'instr -> maybe (address * nat * 'cap)
 let writes_mem_cap_at_idx i t = Maybe.bind (event_at_idx i t) writes_mem_cap
+val writes_to_reg_at_idx : forall 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval 'instr. Size 'pa => nat -> isa_trace 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval 'instr -> maybe register_name
 let writes_to_reg_at_idx i t = Maybe.bind (event_at_idx i t) writes_to_reg
+val writes_reg_caps_at_idx : forall 'cap 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval 'instr 'e. Capability 'cap, SetType 'cap, Size 'pa => isa 'cap 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval 'instr 'e -> nat -> isa_trace 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval 'instr -> set 'cap
 let writes_reg_caps_at_idx ISA i t = maybe Set.empty (writes_reg_caps ISA.caps_of_regval) (event_at_idx i t)
+val reads_mem_val_at_idx : forall 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval 'instr. Size 'pa => nat -> isa_trace 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval 'instr -> maybe (address * nat * list memory_byte * bitU)
 let reads_mem_val_at_idx i t = Maybe.bind (event_at_idx i t) reads_mem_val
+val reads_mem_cap_at_idx : forall 'cap 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval 'instr. Capability 'cap, Size 'pa => nat -> isa_trace 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval 'instr -> maybe (address * nat * 'cap)
 let reads_mem_cap_at_idx i t = Maybe.bind (event_at_idx i t) reads_mem_cap
+val reads_from_reg_at_idx : forall 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval 'instr. Size 'pa => nat -> isa_trace 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval 'instr -> maybe register_name
 let reads_from_reg_at_idx i t = Maybe.bind (event_at_idx i t) reads_from_reg
+val reads_reg_caps_at_idx : forall 'cap 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval 'instr 'e. Capability 'cap, SetType 'cap, Size 'pa => isa 'cap 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval 'instr 'e -> nat -> isa_trace 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval 'instr -> set 'cap
 let reads_reg_caps_at_idx ISA i t = maybe Set.empty (reads_reg_caps ISA.caps_of_regval) (event_at_idx i t)
+val translation_event_at_idx : forall 'cap 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval 'instr 'e. Size 'pa => isa 'cap 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval 'instr 'e -> nat -> isa_trace 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval 'instr -> bool
 let translation_event_at_idx ISA i t = match (event_at_idx i t) with
   | Just e -> ISA.is_translation_event e
   | Nothing -> false
 end
+val read_from_KCC_at_idx : forall 'cap 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval 'instr 'e. SetType 'regval, Size 'pa => isa 'cap 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval 'instr 'e -> nat -> isa_trace 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval 'instr -> set 'regval
 let read_from_KCC_at_idx ISA i t = {v' | exists r' j. j < i && event_at_idx j t = Just (E_read_reg r' v') && r' IN ISA.KCC}
+val exception_targets_at_idx : forall 'cap 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval 'instr 'e. SetType 'regval, SetType 'cap, Size 'pa => isa 'cap 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval 'instr 'e -> nat -> isa_trace 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval 'instr -> set 'cap
 let exception_targets_at_idx ISA i t = ISA.exception_targets (read_from_KCC_at_idx ISA i t)
 
-val is_fetch_trace : forall 'regval 'instr. isa_trace 'regval 'instr -> bool
+val is_fetch_trace : forall 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval 'instr. Size 'pa => isa_trace 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval 'instr -> bool
 let is_fetch_trace t = (t.trace_kind = Fetch_Trace)
 
-val instr_invokes_caps : forall 'cap 'regval 'instr 'e. SetType 'cap => isa 'cap 'regval 'instr 'e -> 'instr -> trace 'regval -> set 'cap
+val instr_invokes_caps : forall 'cap 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval 'instr 'e. SetType 'cap, Size 'pa => isa 'cap 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval 'instr 'e -> 'instr -> ctrace 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval -> set 'cap
 let instr_invokes_caps ISA instr t = ISA.instr_invokes_code_caps instr t union ISA.instr_invokes_data_caps instr t
 
-val trace_invokes_indirect_caps : forall 'cap 'regval 'instr 'e. SetType 'cap => isa 'cap 'regval 'instr 'e -> isa_trace 'regval 'instr -> set 'cap
+val trace_invokes_indirect_caps : forall 'cap 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval 'instr 'e. SetType 'cap, Size 'pa => isa 'cap 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval 'instr 'e -> isa_trace 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval 'instr -> set 'cap
 let trace_invokes_indirect_caps ISA t = match t.trace_kind with
   | Instr_Trace instr -> ISA.instr_invokes_indirect_caps instr t.trace
   | Fetch_Trace -> Set.empty
 end
 
-val trace_invokes_code_caps : forall 'cap 'regval 'instr 'e. SetType 'cap => isa 'cap 'regval 'instr 'e -> isa_trace 'regval 'instr -> set 'cap
+val trace_invokes_code_caps : forall 'cap 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval 'instr 'e. SetType 'cap, Size 'pa => isa 'cap 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval 'instr 'e -> isa_trace 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval 'instr -> set 'cap
 let trace_invokes_code_caps ISA t = match t.trace_kind with
   | Instr_Trace instr -> ISA.instr_invokes_code_caps instr t.trace
   | Fetch_Trace -> Set.empty
 end
 
-val trace_invokes_data_caps : forall 'cap 'regval 'instr 'e. SetType 'cap => isa 'cap 'regval 'instr 'e -> isa_trace 'regval 'instr -> set 'cap
+val trace_invokes_data_caps : forall 'cap 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval 'instr 'e. SetType 'cap, Size 'pa => isa 'cap 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval 'instr 'e -> isa_trace 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval 'instr -> set 'cap
 let trace_invokes_data_caps ISA t = match t.trace_kind with
   | Instr_Trace instr -> ISA.instr_invokes_data_caps instr t.trace
   | Fetch_Trace -> Set.empty
 end
 
+val ev_writes_pcc_caps : forall 'cap 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval 'instr 'e. SetType 'cap, Size 'pa => isa 'cap 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval 'instr 'e -> cevent 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval -> set 'cap
 let ev_writes_pcc_caps ISA = function
   | E_write_reg r v -> if r IN ISA.PCC then ISA.caps_of_regval v else {}
   | _ -> {}
 end
 
+val trace_writes_pcc_caps : forall 'cap 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval 'instr 'e. SetType 'cap, Size 'pa => isa 'cap 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval 'instr 'e -> isa_trace 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval 'instr -> set 'cap
 let trace_writes_pcc_caps ISA t = List.foldl (union) {} (List.map (ev_writes_pcc_caps ISA) t.trace)
 
+val ev_writes_idc_caps : forall 'cap 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval 'instr 'e. SetType 'cap, Size 'pa => isa 'cap 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval 'instr 'e -> cevent 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval -> set 'cap
 let ev_writes_idc_caps ISA = function
   | E_write_reg r v -> if r IN ISA.IDC then ISA.caps_of_regval v else {}
   | _ -> {}
 end
 
+val trace_writes_idc_caps : forall 'cap 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval 'instr 'e. SetType 'cap, Size 'pa => isa 'cap 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval 'instr 'e -> isa_trace 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval 'instr -> set 'cap
 let trace_writes_idc_caps ISA t = List.foldl (union) {} (List.map (ev_writes_idc_caps ISA) t.trace)
 
+val ev_reads_pcc_caps : forall 'cap 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval 'instr 'e. SetType 'cap, Size 'pa => isa 'cap 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval 'instr 'e -> cevent 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval -> set 'cap
 let ev_reads_pcc_caps ISA = function
   | E_read_reg r v -> if r IN ISA.PCC then ISA.caps_of_regval v else {}
   | _ -> {}
 end
 
+val trace_reads_pcc_caps : forall 'cap 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval 'instr 'e. SetType 'cap, Size 'pa => isa 'cap 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval 'instr 'e -> isa_trace 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval 'instr -> set 'cap
 let trace_reads_pcc_caps ISA t = List.foldl (union) {} (List.map (ev_reads_pcc_caps ISA) t.trace)
 
-val address_tag_aligned : forall 'cap 'regval 'instr 'e.
-  isa 'cap 'regval 'instr 'e -> address -> bool
+val address_tag_aligned : forall 'cap 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval 'instr 'e. Size 'pa =>
+  isa 'cap 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval 'instr 'e -> address -> bool
 let address_tag_aligned ISA addr = (addr mod ISA.tag_granule = 0)
 
-val cap_reg_written_before_idx : forall 'cap 'regval 'instr 'e. Capability 'cap, Eq 'cap, SetType 'cap =>
-  isa 'cap 'regval 'instr 'e -> nat -> register_name -> isa_trace 'regval 'instr -> bool
+val cap_reg_written_before_idx : forall 'cap 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval 'instr 'e. Capability 'cap, Eq 'cap, SetType 'cap, Size 'pa =>
+  isa 'cap 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval 'instr 'e -> nat -> register_name -> isa_trace 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval 'instr -> bool
 let cap_reg_written_before_idx ISA i r t = (exists j. j < i && writes_to_reg_at_idx j t = Just r && not (writes_reg_caps_at_idx ISA j t = {}))
 
-val system_access_permitted_before_idx : forall 'cap 'regval 'instr 'e. Capability 'cap, SetType 'cap, Eq 'cap =>
-  isa 'cap 'regval 'instr 'e -> nat -> isa_trace 'regval 'instr -> bool
+val system_access_permitted_before_idx : forall 'cap 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval 'instr 'e. Capability 'cap, SetType 'cap, Eq 'cap, Size 'pa =>
+  isa 'cap 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval 'instr 'e -> nat -> isa_trace 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval 'instr -> bool
 let system_access_permitted_before_idx ISA i t =
   (exists j r c.
      j < i &&
@@ -140,8 +158,8 @@ let permits_cap_load c vaddr sz =
 
 (* Characterisation of available capabilities at given point in a trace *)
 
-val accessed_mem_caps_at_idx : forall 'cap 'regval 'instr 'e. Capability 'cap, Eq 'cap, SetType 'cap =>
-  isa 'cap 'regval 'instr 'e -> nat -> isa_trace 'regval 'instr -> set (address * 'cap)
+val accessed_mem_caps_at_idx : forall 'cap 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval 'instr 'e. Capability 'cap, Eq 'cap, SetType 'cap, Size 'pa =>
+  isa 'cap 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval 'instr 'e -> nat -> isa_trace 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval 'instr -> set (address * 'cap)
 let rec accessed_mem_caps_at_idx ISA i t = match i with
   | 0 -> Set.empty
   | i+1 ->
@@ -158,12 +176,12 @@ let rec accessed_mem_caps_at_idx ISA i t = match i with
      (accessed_mem_caps_at_idx ISA i t) union new_cap_loads
 end
 
-val available_mem_caps : forall 'cap 'regval 'instr 'e. Capability 'cap, Eq 'cap, SetType 'cap =>
-  isa 'cap 'regval 'instr 'e -> nat -> isa_trace 'regval 'instr -> set 'cap
+val available_mem_caps : forall 'cap 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval 'instr 'e. Capability 'cap, Eq 'cap, SetType 'cap, Size 'pa =>
+  isa 'cap 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval 'instr 'e -> nat -> isa_trace 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval 'instr -> set 'cap
 let available_mem_caps ISA i t = {c | exists addr. (addr, c) IN accessed_mem_caps_at_idx ISA i t}
 
-val available_reg_caps : forall 'cap 'regval 'instr 'e. Capability 'cap, Eq 'cap, SetType 'cap =>
-  isa 'cap 'regval 'instr 'e -> nat -> isa_trace 'regval 'instr -> set 'cap
+val available_reg_caps : forall 'cap 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval 'instr 'e. Capability 'cap, Eq 'cap, SetType 'cap, Size 'pa =>
+  isa 'cap 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval 'instr 'e -> nat -> isa_trace 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval 'instr -> set 'cap
 let rec available_reg_caps ISA i t = match i with
   | 0 -> Set.empty
   | i+1 ->
@@ -190,15 +208,15 @@ declare termination_argument available_reg_caps = automatic
 (* Collect capabilities available from register reads or, possibly, memory
    loads (we disallow use of capabilities loaded from memory in case of
    instructions that perform indirect sentry invocations *)
-val available_caps : forall 'cap 'regval 'instr 'e. Capability 'cap, Eq 'cap, SetType 'cap =>
-  isa 'cap 'regval 'instr 'e -> nat -> isa_trace 'regval 'instr -> set 'cap
+val available_caps : forall 'cap 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval 'instr 'e. Capability 'cap, Eq 'cap, SetType 'cap, Size 'pa =>
+  isa 'cap 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval 'instr 'e -> nat -> isa_trace 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval 'instr -> set 'cap
 let available_caps ISA i t =
   (available_reg_caps ISA i t) union (if ISA.trace_uses_mem_caps t && trace_invokes_indirect_caps ISA t = {} then available_mem_caps ISA i t else Set.empty)
 
 (* Properties we require for CHERI ISAs *)
 
-val read_reg_axiom : forall 'cap 'regval 'instr 'e. Capability 'cap, SetType 'cap, Eq 'cap, Eq 'regval =>
-  isa 'cap 'regval 'instr 'e -> nat -> isa_trace 'regval 'instr -> bool
+val read_reg_axiom : forall 'cap 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval 'instr 'e. Capability 'cap, SetType 'cap, Eq 'cap, Eq 'regval, Size 'pa =>
+  isa 'cap 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval 'instr 'e -> nat -> isa_trace 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval 'instr -> bool
 let read_reg_axiom ISA n t =
   (forall i r v.
      (i < n && event_at_idx i t = Just (E_read_reg r v) && r IN ISA.read_privileged_regs)
@@ -208,8 +226,8 @@ let read_reg_axiom ISA n t =
      (system_access_permitted_before_idx ISA i t ||
       (ISA.trace_raises_ex t && r IN ISA.read_exception_regs)))
 
-val write_reg_axiom : forall 'cap 'regval 'instr 'e. Capability 'cap, SetType 'cap, Eq 'cap, Eq 'regval =>
-  isa 'cap 'regval 'instr 'e -> nat -> isa_trace 'regval 'instr -> bool
+val write_reg_axiom : forall 'cap 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval 'instr 'e. Capability 'cap, SetType 'cap, Eq 'cap, Eq 'regval, Size 'pa =>
+  isa 'cap 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval 'instr 'e -> nat -> isa_trace 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval 'instr -> bool
 let write_reg_axiom ISA n t =
   (forall i r v.
      (i < n && event_at_idx i t = Just (E_write_reg r v) && r IN ISA.write_privileged_regs)
@@ -217,8 +235,8 @@ let write_reg_axiom ISA n t =
      (system_access_permitted_before_idx ISA i t ||
       (ISA.trace_raises_ex t && r IN ISA.write_exception_regs)))
 
-val store_cap_mem_axiom : forall 'cap 'regval 'instr 'e. Capability 'cap, SetType 'cap, Eq 'cap =>
-  isa 'cap 'regval 'instr 'e -> set 'cap -> nat -> isa_trace 'regval 'instr -> bool
+val store_cap_mem_axiom : forall 'cap 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval 'instr 'e. Capability 'cap, SetType 'cap, Eq 'cap, Size 'pa =>
+  isa 'cap 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval 'instr 'e -> set 'cap -> nat -> isa_trace 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval 'instr -> bool
 let store_cap_mem_axiom ISA initial_caps n t =
   (forall i c addr sz.
      (i < n && writes_mem_cap_at_idx i t = Just (addr, sz, c))
@@ -226,6 +244,7 @@ let store_cap_mem_axiom ISA initial_caps n t =
      (* Only store monotonically derivable capabilities to memory *)
      (cap_derivable (initial_caps union available_caps ISA i t) c))
 
+val is_invoked_pair_code_cap_at_idx : forall 'cap 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval 'instr 'e. Capability 'cap, SetType 'cap, Eq 'cap, Size 'pa => isa 'cap 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval 'instr 'e -> 'cap -> isa_trace 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval 'instr -> nat -> bool
 let is_invoked_pair_code_cap_at_idx ISA c t i =
   (exists cc cd.
      cc IN available_caps ISA i t &&
@@ -233,6 +252,7 @@ let is_invoked_pair_code_cap_at_idx ISA c t i =
      invokable cc cd &&
      leq_cap c (unseal cc) && c IN trace_invokes_code_caps ISA t)
 
+val is_invoked_pair_data_cap_at_idx : forall 'cap 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval 'instr 'e. Capability 'cap, SetType 'cap, Eq 'cap, Size 'pa => isa 'cap 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval 'instr 'e -> 'cap -> isa_trace 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval 'instr -> nat -> bool
 let is_invoked_pair_data_cap_at_idx ISA c t i =
   (exists cc cd.
      cc IN available_caps ISA i t &&
@@ -240,6 +260,7 @@ let is_invoked_pair_data_cap_at_idx ISA c t i =
      invokable cc cd &&
      leq_cap c (unseal cd) && c IN trace_invokes_data_caps ISA t)
 
+val is_invoked_direct_sentry_at_idx : forall 'cap 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval 'instr 'e. Capability 'cap, SetType 'cap, Eq 'cap, Size 'pa => isa 'cap 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval 'instr 'e -> 'cap -> isa_trace 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval 'instr -> nat -> bool
 let is_invoked_direct_sentry_at_idx ISA c t i =
   (exists cs.
      c IN trace_invokes_code_caps ISA t &&
@@ -247,8 +268,8 @@ let is_invoked_direct_sentry_at_idx ISA c t i =
      is_tagged cs && is_sealed cs && is_sentry cs &&
      leq_cap c (unseal cs))
 
-val is_invoked_indirect_sentry_at_idx : forall 'cap 'regval 'instr 'e. Capability 'cap, SetType 'cap, Eq 'cap =>
-  isa 'cap 'regval 'instr 'e -> 'cap -> indirect_sentry_type -> isa_trace 'regval 'instr -> nat -> bool
+val is_invoked_indirect_sentry_at_idx : forall 'cap 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval 'instr 'e. Capability 'cap, SetType 'cap, Eq 'cap, Size 'pa =>
+  isa 'cap 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval 'instr 'e -> 'cap -> indirect_sentry_type -> isa_trace 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval 'instr -> nat -> bool
 let is_invoked_indirect_sentry_at_idx ISA c sentry_type t i =
   (exists c'.
      c' IN available_caps ISA i t &&
@@ -257,8 +278,8 @@ let is_invoked_indirect_sentry_at_idx ISA c sentry_type t i =
      leq_cap c (unseal c') &&
      c IN trace_invokes_indirect_caps ISA t)
 
-val is_indirectly_invoked_cap_at_idx : forall 'cap 'regval 'instr 'e. Capability 'cap, SetType 'cap, Eq 'cap =>
-  isa 'cap 'regval 'instr 'e -> 'cap -> indirect_sentry_type -> maybe nat -> 'cap -> isa_trace 'regval 'instr -> nat -> bool
+val is_indirectly_invoked_cap_at_idx : forall 'cap 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval 'instr 'e. Capability 'cap, SetType 'cap, Eq 'cap, Size 'pa =>
+  isa 'cap 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval 'instr 'e -> 'cap -> indirect_sentry_type -> maybe nat -> 'cap -> isa_trace 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval 'instr -> nat -> bool
 let is_indirectly_invoked_cap_at_idx ISA (sentry : 'cap) sentry_type required_offset (c : 'cap) t i =
   (exists paddr.
      is_invoked_indirect_sentry_at_idx ISA sentry sentry_type t i &&
@@ -271,41 +292,47 @@ let is_indirectly_invoked_cap_at_idx ISA (sentry : 'cap) sentry_type required_of
      ISA.trace_uses_mem_caps t &&
      (paddr, c) IN accessed_mem_caps_at_idx ISA i t)
 
+val is_indirectly_invoked_single_code_cap_at_idx : forall 'cap 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval 'instr 'e. Capability 'cap, SetType 'cap, Eq 'cap, Size 'pa => isa 'cap 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval 'instr 'e -> 'cap -> isa_trace 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval 'instr -> nat -> bool
 let is_indirectly_invoked_single_code_cap_at_idx ISA c t i =
   (exists cs c'.
      is_indirectly_invoked_cap_at_idx ISA cs Points_to_PCC Nothing c' t i &&
      (leq_cap c c' || (leq_cap c (unseal c') && is_sealed c' && is_sentry c')) &&
      c IN trace_invokes_code_caps ISA t)
 
+val is_indirectly_invoked_single_data_cap_at_idx : forall 'cap 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval 'instr 'e. Capability 'cap, SetType 'cap, Eq 'cap, Size 'pa => isa 'cap 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval 'instr 'e -> 'cap -> isa_trace 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval 'instr -> nat -> bool
 let is_indirectly_invoked_single_data_cap_at_idx ISA c t i =
   (is_invoked_indirect_sentry_at_idx ISA c Points_to_PCC t i &&
    c IN trace_invokes_data_caps ISA t)
 
+val is_indirectly_invoked_pair_code_cap_at_idx : forall 'cap 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval 'instr 'e. Capability 'cap, SetType 'cap, Eq 'cap, Size 'pa => isa 'cap 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval 'instr 'e -> 'cap -> isa_trace 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval 'instr -> nat -> bool
 let is_indirectly_invoked_pair_code_cap_at_idx ISA c t i =
   (exists c' cs.
      is_indirectly_invoked_cap_at_idx ISA cs Points_to_Pair (Just ISA.indirect_pair_sentry_code_offset) c' t i &&
      (leq_cap c c' || (leq_cap c (unseal c') && is_sealed c' && is_sentry c')) &&
      c IN trace_invokes_code_caps ISA t)
 
+val is_indirectly_invoked_pair_data_cap_at_idx : forall 'cap 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval 'instr 'e. Capability 'cap, SetType 'cap, Eq 'cap, Size 'pa => isa 'cap 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval 'instr 'e -> 'cap -> isa_trace 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval 'instr -> nat -> bool
 let is_indirectly_invoked_pair_data_cap_at_idx ISA c t i =
   (exists c' cs.
      is_indirectly_invoked_cap_at_idx ISA cs Points_to_Pair (Just ISA.indirect_pair_sentry_data_offset) c' t i &&
      leq_cap c c' &&
      c IN trace_invokes_data_caps ISA t)
 
+val is_invoked_code_cap_at_idx : forall 'cap 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval 'instr 'e. Capability 'cap, SetType 'cap, Eq 'cap, Size 'pa => isa 'cap 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval 'instr 'e -> 'cap -> isa_trace 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval 'instr -> nat -> bool
 let is_invoked_code_cap_at_idx ISA c t i =
   is_invoked_pair_code_cap_at_idx ISA c t i ||
   is_invoked_direct_sentry_at_idx ISA c t i ||
   is_indirectly_invoked_single_code_cap_at_idx ISA c t i ||
   is_indirectly_invoked_pair_code_cap_at_idx ISA c t i
 
+val is_invoked_data_cap_at_idx : forall 'cap 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval 'instr 'e. Capability 'cap, SetType 'cap, Eq 'cap, Size 'pa => isa 'cap 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval 'instr 'e -> 'cap -> isa_trace 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval 'instr -> nat -> bool
 let is_invoked_data_cap_at_idx ISA c t i =
   is_invoked_pair_data_cap_at_idx ISA c t i ||
   is_indirectly_invoked_single_data_cap_at_idx ISA c t i ||
   is_indirectly_invoked_pair_data_cap_at_idx ISA c t i
 
-val store_cap_reg_axiom : forall 'cap 'regval 'instr 'e. Capability 'cap, SetType 'cap, SetType 'regval, Eq 'cap, Eq 'regval =>
-  isa 'cap 'regval 'instr 'e -> set 'cap -> nat -> isa_trace 'regval 'instr -> bool
+val store_cap_reg_axiom : forall 'cap 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval 'instr 'e. Capability 'cap, SetType 'cap, SetType 'regval, Eq 'cap, Eq 'regval, Size 'pa =>
+  isa 'cap 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval 'instr 'e -> set 'cap -> nat -> isa_trace 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval 'instr -> bool
 let store_cap_reg_axiom ISA initial_caps n t =
   (forall i c r.
      (i < n && writes_to_reg_at_idx i t = Just r && c IN (writes_reg_caps_at_idx ISA i t))
@@ -321,8 +348,9 @@ let store_cap_reg_axiom ISA initial_caps n t =
 
 (* If a not-normally-derivable capability is written to IDC, then an invoked code capability must be written to PCC *)
 
-val idc_write_axiom' : forall 'cap 'regval 'instr 'e. Capability 'cap, SetType 'cap, SetType 'regval, Eq 'cap, Eq 'regval =>
-  isa 'cap 'regval 'instr 'e -> set 'cap -> nat -> isa_trace 'regval 'instr -> bool
+val idc_write_axiom' : forall 'cap 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval 'instr 'e. Capability 'cap, SetType 'cap, SetType 'regval, Eq 'cap, Eq 'regval, Size 'pa =>
+  isa 'cap 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval 'instr 'e -> set 'cap -> nat -> isa_trace 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval 'instr -> bool
+val idc_write_axiom : forall 'cap 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval 'instr 'e. Capability 'cap, SetType 'cap, Eq 'cap, Size 'pa => isa 'cap 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval 'instr 'e -> isa_trace 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval 'instr -> bool
 let idc_write_axiom' ISA initial_caps n t =
   (forall i c idc.
      (i < n && writes_to_reg_at_idx i t = Just idc && idc IN ISA.IDC && c IN (writes_reg_caps_at_idx ISA i t))
@@ -346,23 +374,23 @@ let idc_write_axiom ISA t =
    (exists cc. ISA.trace_raises_ex t && trace_writes_pcc_caps ISA t = {cc} && trace_writes_idc_caps ISA t = {}) ||
    ISA.trace_has_assertion_failure t)
 
-val reads_valid_pcc : forall 'cap 'regval 'instr 'e. Capability 'cap, SetType 'cap, SetType 'regval, Eq 'cap, Eq 'regval =>
-  isa 'cap 'regval 'instr 'e -> trace 'regval -> bool
+val reads_valid_pcc : forall 'cap 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval 'instr 'e. Capability 'cap, SetType 'cap, SetType 'regval, Eq 'cap, Eq 'regval, Size 'pa =>
+  isa 'cap 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval 'instr 'e -> ctrace 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval -> bool
 let reads_valid_pcc ISA t =
   (match List.map (ev_reads_pcc_caps ISA) t with
      | cs :: _ -> (forall c. c IN cs --> is_tagged c && not (is_sealed c) && permits_execute c)
      | [] -> false
    end)
 
-val fetch_pcc_axiom : forall 'cap 'regval 'instr 'e. Capability 'cap, SetType 'cap, SetType 'regval, Eq 'cap, Eq 'regval =>
-  isa 'cap 'regval 'instr 'e -> isa_trace 'regval 'instr -> bool
+val fetch_pcc_axiom : forall 'cap 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval 'instr 'e. Capability 'cap, SetType 'cap, SetType 'regval, Eq 'cap, Eq 'regval, Size 'pa =>
+  isa 'cap 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval 'instr 'e -> isa_trace 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval 'instr -> bool
 let fetch_pcc_axiom ISA t =
   (is_fetch_trace t && not (ISA.trace_has_assertion_failure t)
    -->
    reads_valid_pcc ISA t.trace || ISA.trace_raises_ex t)
 
-val load_mem_axiom : forall 'cap 'regval 'instr 'e. Capability 'cap, SetType 'cap, Eq 'cap =>
-  isa 'cap 'regval 'instr 'e -> set 'cap -> nat -> isa_trace 'regval 'instr -> bool
+val load_mem_axiom : forall 'cap 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval 'instr 'e. Capability 'cap, SetType 'cap, Eq 'cap, Size 'pa =>
+  isa 'cap 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval 'instr 'e -> set 'cap -> nat -> isa_trace 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval 'instr -> bool
 let load_mem_axiom ISA initial_caps n t =
   (forall i paddr sz v tag.
      (i < n && reads_mem_val_at_idx i t = Just (paddr, sz, v, tag) &&
@@ -380,16 +408,16 @@ let load_mem_axiom ISA initial_caps n t =
         (is_fetch_trace t --> tag = B0) &&
         (tag <> B0 && ISA.trace_uses_mem_caps t --> permits_load_cap c' && sz = ISA.tag_granule && address_tag_aligned ISA paddr)))
 
-val mem_val_is_cap : forall 'cap 'regval 'instr 'e. Capability 'cap, SetType 'cap, Eq 'cap =>
-  isa 'cap 'regval 'instr 'e -> list memory_byte -> bitU -> bool
+val mem_val_is_cap : forall 'cap 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval 'instr 'e. Capability 'cap, SetType 'cap, Eq 'cap, Size 'pa =>
+  isa 'cap 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval 'instr 'e -> list memory_byte -> bitU -> bool
 let mem_val_is_cap _ v t = (exists c. cap_of_mem_bytes v t = Just (c : 'cap))
 
-val mem_val_is_local_cap : forall 'cap 'regval 'instr 'e. Capability 'cap, SetType 'cap, Eq 'cap =>
-  isa 'cap 'regval 'instr 'e -> list memory_byte -> bitU -> bool
+val mem_val_is_local_cap : forall 'cap 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval 'instr 'e. Capability 'cap, SetType 'cap, Eq 'cap, Size 'pa =>
+  isa 'cap 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval 'instr 'e -> list memory_byte -> bitU -> bool
 let mem_val_is_local_cap _ v t = (exists c. cap_of_mem_bytes v t = Just (c : 'cap) && not (is_global c))
 
-val store_tag_axiom : forall 'cap 'regval 'instr 'e. Capability 'cap, SetType 'cap, Eq 'cap =>
-  isa 'cap 'regval 'instr 'e -> nat -> isa_trace 'regval 'instr -> bool
+val store_tag_axiom : forall 'cap 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval 'instr 'e. Capability 'cap, SetType 'cap, Eq 'cap, Size 'pa =>
+  isa 'cap 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval 'instr 'e -> nat -> isa_trace 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval 'instr -> bool
 let store_tag_axiom ISA n t =
   (forall i paddr sz v tag.
      (i < n && writes_mem_val_at_idx i t = Just (paddr, sz, v, tag))
@@ -399,8 +427,8 @@ let store_tag_axiom ISA n t =
       (tag = B0 || tag = B1) &&
       (tag = B1 --> address_tag_aligned ISA paddr && sz = ISA.tag_granule)))
 
-val store_mem_axiom : forall 'cap 'regval 'instr 'e. Capability 'cap, SetType 'cap, Eq 'cap =>
-  isa 'cap 'regval 'instr 'e -> set 'cap -> nat -> isa_trace 'regval 'instr -> bool
+val store_mem_axiom : forall 'cap 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval 'instr 'e. Capability 'cap, SetType 'cap, Eq 'cap, Size 'pa =>
+  isa 'cap 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval 'instr 'e -> set 'cap -> nat -> isa_trace 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval 'instr -> bool
 let store_mem_axiom ISA initial_caps n t =
   (forall i paddr sz v tag.
      (i < n && writes_mem_val_at_idx i t = Just (paddr, sz, v, tag) &&
@@ -416,8 +444,8 @@ let store_mem_axiom ISA initial_caps n t =
         ((mem_val_is_cap ISA v tag && tag = B1) --> permits_store_cap c') &&
         (mem_val_is_local_cap ISA v tag && tag = B1 --> permits_store_local_cap c')))
 
-val cheri_axioms : forall 'cap 'regval 'instr 'e. Capability 'cap, SetType 'cap, SetType 'regval, Eq 'cap, Eq 'regval =>
-  isa 'cap 'regval 'instr 'e -> set 'cap -> nat -> isa_trace 'regval 'instr -> bool
+val cheri_axioms : forall 'cap 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval 'instr 'e. Capability 'cap, SetType 'cap, SetType 'regval, Eq 'cap, Eq 'regval, Size 'pa =>
+  isa 'cap 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval 'instr 'e -> set 'cap -> nat -> isa_trace 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval 'instr -> bool
 let cheri_axioms ISA initial_caps n t =
   store_cap_mem_axiom ISA initial_caps n t &&
   store_cap_reg_axiom ISA initial_caps n t &&

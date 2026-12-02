@@ -61,7 +61,11 @@ let mangle_fun_name ?(extra_renames = Bindings.empty) arch = mangle_name (union_
    otherwise an approximation; extra_renames avoids clashes with variables
    used in the lemma statements. *)
 let mangle_arg_name ?(extra_renames = Bindings.empty) arch fid arg =
-  let default () = mangle_name (union_bindings arch.arg_renames extra_renames) arg in
+  let default () =
+    let n = mangle_name (union_bindings arch.arg_renames extra_renames) arg in
+    (* Names that cannot be used as variables in Isabelle *)
+    if List.mem n ["o"; "O"; "op"] then n ^ "__arg" else n
+  in
   match (Bindings.find_opt fid arch.isa_args, Bindings.find_opt fid arch.fun_infos) with
   | Some names, Some f when List.length names = List.length f.args -> (
       match List.find_index (fun (a, _) -> Id.compare a arg = 0) f.args with
@@ -97,6 +101,25 @@ let format_fun_call ?(annot_kids = false) ?(extra_renames = Bindings.empty) arch
   in
   format_fun_name arch id ^ " " ^ format_fun_args ~annot_kids ~extra_renames arch id f ^ tannot
 
+(* A proof method unfolding the definition of function id (plus extra facts).  Functions
+   defined with "fun" in the generated theory (because of pattern matching in their
+   arguments) have no _def theorem; their arguments are split according to the patterns
+   first, so that the equations apply. *)
+let unfold_method ?(extra_renames = Bindings.empty) isa id name extra =
+  if IdSet.mem id isa.fun_defs then (
+    let args =
+      match Bindings.find_opt id isa.fun_infos with
+      | Some f -> List.map (fun (a, _) -> mangle_arg_name ~extra_renames isa id a) f.args
+      | None -> []
+    in
+    let simps = "unfold " ^ String.concat " " ((name ^ ".simps") :: extra) in
+    match args with
+    | [] -> simps
+    | [a] -> "cases " ^ a ^ " rule: " ^ name ^ ".cases, clarify, " ^ simps
+    | _ -> "cases \"(" ^ String.concat ", " args ^ ")\" rule: " ^ name ^ ".cases, clarify, " ^ simps
+  )
+  else "unfold " ^ String.concat " " ((name ^ "_def") :: extra)
+
 let apply_lemma_override arch id lemma_type lemma =
   match Bindings.find_opt id arch.lemma_overrides with
   | Some overrides -> (
@@ -124,7 +147,7 @@ let non_cap_exp_lemma isa id : lemma =
     attrs = "[non_cap_expI]";
     assms;
     stmts = ["non_cap_exp (" ^ call ^ ")"];
-    proof = "(unfold " ^ name ^ "_def, non_cap_expI)";
+    proof = "(" ^ unfold_method isa id name [] ^ ", non_cap_expI)";
     using;
     unfolding = [];
   }
@@ -137,7 +160,7 @@ let non_mem_exp_lemma isa id =
     attrs = "[non_mem_expI]";
     assms = [];
     stmts = ["non_mem_exp (" ^ call ^ ")"];
-    proof = "(unfold " ^ name ^ "_def, non_mem_expI)";
+    proof = "(" ^ unfold_method isa id name [] ^ ", non_mem_expI)";
     using = [];
     unfolding = [];
   }
@@ -164,7 +187,7 @@ let no_reg_writes_to_lemma no_exc isa id =
     stmts = [assm ^ exc_prefix ^ "no_reg_writes_to Rs (" ^ call ^ ")"];
     unfolding = [];
     using = [];
-    proof = "(unfold " ^ name ^ "_def bind_assoc, no_reg_writes_toI)";
+    proof = "(" ^ unfold_method ~extra_renames isa id name ["bind_assoc"] ^ ", no_reg_writes_toI)";
   }
   |> apply_lemma_override isa id (exc_prefix ^ "no_reg_writes_to")
 
@@ -291,7 +314,7 @@ let return_caps_derivable_lemma for_fetch isa id =
       ];
     unfolding = [];
     using = [];
-    proof = "(" ^ next_stateI ^ "unfold " ^ name ^ "_def, derivable_capsI)";
+    proof = "(" ^ next_stateI ^ unfold_method ~extra_renames isa id name [] ^ ", derivable_capsI)";
   }
   |> apply_lemma_override isa id
        (if for_fetch && has_override isa id "derivable_caps_fetch" then "derivable_caps_fetch" else "derivable_caps")
@@ -457,10 +480,14 @@ let traces_enabled_lemma mem for_fetch isa id =
     name = "traces_enabled_" ^ name;
     attrs = "[traces_enabledI]";
     assms;
-    unfolding = [name ^ "_def"; "bind_assoc"];
+    unfolding = (if IdSet.mem id isa.fun_defs then [] else [name ^ "_def"; "bind_assoc"]);
     using = [];
     stmts = ["traces_enabled (" ^ call ^ ") s"];
-    proof = "(traces_enabledI" ^ using ^ ")";
+    proof =
+      ( if IdSet.mem id isa.fun_defs then
+          "(" ^ unfold_method ~extra_renames isa id name ["bind_assoc"] ^ ", traces_enabledI" ^ using ^ ")"
+        else "(traces_enabledI" ^ using ^ ")"
+      );
   }
   |> apply_lemma_override isa id override
 
@@ -597,10 +624,14 @@ let exp_fails_lemma isa id =
     name = "exp_fails_" ^ name;
     attrs = "[simp]";
     assms = [];
-    unfolding = [name ^ "_def"; "bind_assoc"];
+    unfolding = (if IdSet.mem id isa.fun_defs then [] else [name ^ "_def"; "bind_assoc"]);
     using = [];
     stmts = ["exp_fails (" ^ call ^ ")"];
-    proof = "(auto elim!: Run_bindE Run_ifE Run_letE)";
+    proof =
+      ( if IdSet.mem id isa.fun_defs then
+          "(" ^ unfold_method isa id name ["bind_assoc"] ^ ", auto elim!: Run_bindE Run_ifE Run_letE)"
+        else "(auto elim!: Run_bindE Run_ifE Run_letE)"
+      );
   }
   |> apply_lemma_override isa id "exp_fails"
 
@@ -611,7 +642,7 @@ let preserves_invariant_lemma isa id =
     attrs = "[runs_preserve_invariantI]";
     assms = [];
     stmts = ["runs_preserve_invariant (liftS (" ^ call ^ ")) cheri_invariant"];
-    proof = "(unfold " ^ name ^ "_def bind_assoc liftState_simp comp_def, preserves_invariantI)";
+    proof = "(" ^ unfold_method isa id name ["bind_assoc"; "liftState_simp"; "comp_def"] ^ ", preserves_invariantI)";
     using = [];
     unfolding = [];
   }

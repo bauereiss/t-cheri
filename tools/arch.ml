@@ -33,6 +33,7 @@ type isa = {
   fun_infos : Analyse_sail.fun_info Bindings.t;
   fun_renames : string Bindings.t;
   isa_args : string list Bindings.t;
+  fun_defs : IdSet.t;
   arg_renames : string Bindings.t;
   lemma_overrides : lemma_override StringMap.t Bindings.t;
   reg_ref_renames : string Bindings.t;
@@ -120,11 +121,44 @@ let read_isa_names file =
       let prefix = "\\<open> " ^ isa_name ^ " " in
       if String.starts_with ~prefix eqn then (
         let rest = String.sub eqn (String.length prefix) (String.length eqn - String.length prefix) in
-        match String.index_opt rest '=' with
-        | Some j ->
-            let args = String.split_on_char ' ' (String.sub rest 0 j) |> List.filter (fun s -> s <> "") in
-            if List.for_all (fun a -> Str.string_match ident_re a 0) args then Some args else None
-        | None -> None
+        (* Split the arguments (up to the "=" at nesting depth 0) into top-level groups;
+           each must be an identifier, possibly with a type annotation "(x :: T)". *)
+        let groups = ref [] and cur = Buffer.create 16 and depth = ref 0 and stop = ref false in
+        let flush () =
+          if Buffer.length cur > 0 then groups := Buffer.contents cur :: !groups;
+          Buffer.clear cur
+        in
+        String.iter
+          (fun c ->
+            if not !stop then (
+              match c with
+              | '(' ->
+                  incr depth;
+                  Buffer.add_char cur c
+              | ')' ->
+                  decr depth;
+                  Buffer.add_char cur c
+              | ' ' when !depth = 0 -> flush ()
+              | '=' when !depth = 0 ->
+                  flush ();
+                  stop := true
+              | _ -> Buffer.add_char cur c
+            )
+          )
+          rest;
+        let arg_of g =
+          if Str.string_match ident_re g 0 then Some g
+          else if String.length g > 2 && g.[0] = '(' && g.[String.length g - 1] = ')' then (
+            let inner = String.sub g 1 (String.length g - 2) in
+            match Str.bounded_split (Str.regexp_string "::") inner 2 with
+            | [x; _] ->
+                let x = String.trim x in
+                if Str.string_match ident_re x 0 then Some x else None
+            | _ -> None
+          )
+          else None
+        in
+        if !stop then Util.option_all (List.map arg_of (List.rev !groups)) else None
       )
       else if String.starts_with ~prefix:("\\<open> " ^ isa_name ^ " =") eqn then Some []
       else None
@@ -135,7 +169,9 @@ let read_isa_names file =
       if Str.string_match val_re line 0 then (
         let lem_name = Str.matched_group 1 line in
         match find_def (i + 1) with
-        | Some (j, isa_name) -> names := StringMap.add lem_name (isa_name, args_of isa_name j) !names
+        | Some (j, isa_name) ->
+            let is_fun = not (String.starts_with ~prefix:"definition" lines.(j)) in
+            names := StringMap.add lem_name (isa_name, args_of isa_name j, is_fun) !names
         | None -> ()
       )
     )
@@ -217,11 +253,12 @@ let load_isa ?isa_thy ~ctx file ast type_env effect_info =
      generated theory (if given), then an approximation of Lem's renaming. *)
   let isa_names = match isa_thy with Some f -> read_isa_names f | None -> StringMap.empty in
   let fun_ids = Analyse_sail.fun_ids ast in
-  let add_fun_rename (seen, renames, args) id =
+  let add_fun_rename (seen, renames, args, funs) id =
     match StringMap.find_opt (lem_name id) isa_names with
-    | Some (isa_name, isa_args) ->
+    | Some (isa_name, isa_args, is_fun) ->
         let args = match isa_args with Some a -> Bindings.add id a args | None -> args in
-        (seen, Bindings.add id isa_name renames, args)
+        let funs = if is_fun then IdSet.add id funs else funs in
+        (seen, Bindings.add id isa_name renames, args, funs)
     | None ->
         let name = isa_name id in
         let renames =
@@ -229,9 +266,11 @@ let load_isa ?isa_thy ~ctx file ast type_env effect_info =
           | names when List.length names > 0 -> Bindings.add id (name ^ string_of_int (List.length names - 1)) renames
           | _ -> renames
         in
-        (name :: seen, renames, args)
+        (name :: seen, renames, args, funs)
   in
-  let _, fun_renames, isa_args = List.fold_left add_fun_rename ([], Bindings.empty, Bindings.empty) fun_ids in
+  let _, fun_renames, isa_args, fun_defs =
+    List.fold_left add_fun_rename ([], Bindings.empty, Bindings.empty, IdSet.empty) fun_ids
+  in
   let fun_renames = Bindings.union (fun _ _ manual -> Some manual) fun_renames manual_renames in
   let add_arg_rename id arg_renames = Bindings.add id (string_of_id id ^ "__arg") arg_renames in
   let arg_renames = IdSet.fold add_arg_rename (optional_idset (member "reserved_ids" arch)) Bindings.empty in
@@ -259,6 +298,7 @@ let load_isa ?isa_thy ~ctx file ast type_env effect_info =
     fun_infos;
     fun_renames;
     isa_args;
+    fun_defs;
     arg_renames;
     lemma_overrides;
     reg_ref_renames = Bindings.map to_string (optional_bindings (member "reg_ref_renames" arch));

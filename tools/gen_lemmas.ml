@@ -660,7 +660,7 @@ let output_cap_lemmas chan (isa : isa) =
   output_line chan "section \\<open>Generated helper lemmas\\<close>";
   output_line chan "";
   output_line chan "theory CHERI_Gen_Lemmas";
-  output_line chan "imports CHERI_Instantiation";
+  output_line chan ("imports " ^ String.concat " " isa.gen_lemmas_imports);
   output_line chan "begin";
   output_line chan "";
   output_line chan "declare register_defs[simp_rules_add subset_assms_simp]";
@@ -770,7 +770,7 @@ let output_cap_props chan (isa : isa) =
   output_line chan "section \\<open>Generated instruction monotonicity proofs\\<close>";
   output_line chan "";
   output_line chan "theory CHERI_Cap_Properties";
-  output_line chan "imports CHERI_Lemmas";
+  output_line chan ("imports " ^ String.concat " " isa.properties_imports);
   output_line chan "begin";
   output_line chan "";
 
@@ -805,7 +805,7 @@ let output_mem_props chan (isa : isa) =
   output_line chan "section \\<open>Generated instruction memory check proofs\\<close>";
   output_line chan "";
   output_line chan "theory CHERI_Mem_Properties";
-  output_line chan "imports CHERI_Lemmas";
+  output_line chan ("imports " ^ String.concat " " isa.properties_imports);
   output_line chan "begin";
   output_line chan "";
 
@@ -893,7 +893,7 @@ let output_inv_lemmas chan (isa : isa) =
   output_line chan "section \\<open>Invariant preservation\\<close>";
   output_line chan "";
   output_line chan "theory CHERI_Invariant";
-  output_line chan "imports CHERI_Lemmas";
+  output_line chan ("imports " ^ String.concat " " isa.properties_imports);
   output_line chan "begin";
   output_line chan "";
 

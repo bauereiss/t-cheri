@@ -45,6 +45,8 @@ type isa = {
   load_auth : string Bindings.t;
   load_funs : IdSet.t;
   cap_load_funs : IdSet.t;
+  gen_lemmas_imports : string list;
+  properties_imports : string list;
 }
 
 let privileged_regs isa = IdSet.union isa.read_privileged_regs isa.write_privileged_regs
@@ -269,4 +271,8 @@ let load_isa ?isa_thy ~ctx file ast type_env effect_info =
     load_auth = optional_bindings (member "load_auth" arch) |> Bindings.map to_string;
     load_funs = optional_idset (member "load_funs" arch);
     cap_load_funs = optional_idset (member "cap_load_funs" arch);
+    gen_lemmas_imports =
+      Option.value ~default:["CHERI_Instantiation"] (to_option to_string_list (member "gen_lemmas_imports" arch));
+    properties_imports =
+      Option.value ~default:["CHERI_Lemmas"] (to_option to_string_list (member "properties_imports" arch));
   }

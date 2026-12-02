@@ -348,8 +348,38 @@ let rec arg_assms_of_nc arg_kids nc =
   | NC_and (nc1, nc2) -> opt_binop (arg_assms_of_nc arg_kids nc1) "\\<and>" (arg_assms_of_nc arg_kids nc2)
   | _ -> None
 
-let arg_assms_of_typquant arg_kids tq =
-  snd (quant_split tq) |> List.concat_map constraint_conj |> List.filter_map (arg_assms_of_nc arg_kids)
+let arg_assms_of_typquant env arg_kids tq =
+  snd (quant_split tq)
+  |> List.map (Type_check.Env.expand_constraint_synonyms env)
+  |> List.concat_map constraint_conj
+  |> List.filter_map (arg_assms_of_nc arg_kids)
+
+(* Expressions for the type-level integer variables of the arguments of a function (and
+   equations between them), and the resulting assumptions from its type quantifier *)
+let arg_kids_assms ?(extra_renames = Bindings.empty) isa id env f =
+  let add_arg_kid (i, arg_kids, kid_eqs) (arg_id, arg_typ) =
+    let new_kid =
+      match Type_check.destruct_numeric arg_typ with
+      | Some ([], _, Ast.Nexp_aux (Ast.Nexp_var kid, _)) -> Some (kid, mangle_arg_name ~extra_renames isa id arg_id)
+      | _ -> (
+          match get_kid_itself arg_typ with
+          | Some kid -> Some (kid, "int LENGTH(" ^ string_of_kid kid ^ ")")
+          | _ -> (
+              match bitvector_kid env arg_typ with
+              | Some kid -> Some (kid, "int (size " ^ mangle_arg_name ~extra_renames isa id arg_id ^ ")")
+              | _ -> None
+            )
+        )
+    in
+    match new_kid with
+    | Some (kid, exp) when KBindings.mem kid arg_kids ->
+        let assm = exp ^ " = " ^ KBindings.find kid arg_kids in
+        (i + 1, arg_kids, assm :: kid_eqs)
+    | Some (kid, exp) -> (i + 1, KBindings.add kid exp arg_kids, kid_eqs)
+    | _ -> (i + 1, arg_kids, kid_eqs)
+  in
+  let _, arg_kids, eq_assms = List.fold_left add_arg_kid (0, KBindings.empty, []) f.args in
+  (arg_kids, eq_assms, arg_assms_of_typquant env arg_kids f.typquant)
 
 let traces_enabled_lemma mem for_fetch isa id =
   let extra_renames = arg_renames ["s"] in
@@ -415,29 +445,8 @@ let traces_enabled_lemma mem for_fetch isa id =
         )
     else []
   in
-  let add_arg_kid (i, arg_kids, kid_eqs) (arg_id, arg_typ) =
-    let new_kid =
-      match Type_check.destruct_numeric arg_typ with
-      | Some ([], _, Ast.Nexp_aux (Ast.Nexp_var kid, _)) -> Some (kid, mangle_arg_name ~extra_renames isa id arg_id)
-      | _ -> (
-          match get_kid_itself arg_typ with
-          | Some kid -> Some (kid, "int LENGTH(" ^ string_of_kid kid ^ ")")
-          | _ -> (
-              match bitvector_kid env arg_typ with
-              | Some kid -> Some (kid, "int (size " ^ mangle_arg_name ~extra_renames isa id arg_id ^ ")")
-              | _ -> None
-            )
-        )
-    in
-    match new_kid with
-    | Some (kid, exp) when KBindings.mem kid arg_kids ->
-        let assm = exp ^ " = " ^ KBindings.find kid arg_kids in
-        (i + 1, arg_kids, assm :: kid_eqs)
-    | Some (kid, exp) -> (i + 1, KBindings.add kid exp arg_kids, kid_eqs)
-    | _ -> (i + 1, arg_kids, kid_eqs)
-  in
-  let _, arg_kids, eq_assms = List.fold_left add_arg_kid (0, KBindings.empty, []) f.args in
-  let arg_assms = cap_arg_assms @ arg_assms_of_typquant arg_kids f.typquant in
+  let arg_kids, eq_assms, tq_assms = arg_kids_assms ~extra_renames isa id env f in
+  let arg_assms = cap_arg_assms @ tq_assms in
   let is_kid_bitvector kid typ =
     match bitvector_kid env typ with Some kid' -> Kid.compare kid kid' = 0 | None -> false
   in
@@ -653,7 +662,9 @@ let rec glob_match p i s j =
 let typ_matches pattern typ = glob_match pattern 0 (string_of_typ typ) 0
 
 let return_lemma isa pred meth id =
-  let f, name, call = get_fun_info isa id in
+  let f, name, call = get_fun_info ~annot_kids:true isa id in
+  let _, eq_assms, tq_assms = arg_kids_assms isa id (get_fun_env isa id) f in
+  let assms = String.concat "" (List.map (fun a -> a ^ " \\<Longrightarrow> ") (eq_assms @ tq_assms)) in
   {
     name = pred ^ "_" ^ name;
     (* Pure functions: the predicate holds for their result (for any trace) *)
@@ -662,8 +673,8 @@ let return_lemma isa pred meth id =
     unfolding = [];
     using = [];
     stmts =
-      ( if effectful f then ["Run (" ^ call ^ ") t r \\<Longrightarrow> " ^ pred ^ " t r"]
-        else [pred ^ " t (" ^ call ^ ")"]
+      ( if effectful f then ["Run (" ^ call ^ ") t r \\<Longrightarrow> " ^ assms ^ pred ^ " t r"]
+        else [assms ^ pred ^ " t (" ^ call ^ ")"]
       );
     proof = "(" ^ unfold_method isa id name ["bind_assoc"] ^ "; " ^ meth ^ ")";
   }

@@ -644,6 +644,31 @@ let exp_fails_lemma isa id =
   }
   |> apply_lemma_override isa id "exp_fails"
 
+(* Glob-style matching of a type pattern, where "*" matches any string *)
+let rec glob_match p i s j =
+  if i = String.length p then j = String.length s
+  else if p.[i] = '*' then glob_match p (i + 1) s j || (j < String.length s && glob_match p i s (j + 1))
+  else j < String.length s && p.[i] = s.[j] && glob_match p (i + 1) s (j + 1)
+
+let typ_matches pattern typ = glob_match pattern 0 (string_of_typ typ) 0
+
+let return_lemma isa pred meth id =
+  let f, name, call = get_fun_info isa id in
+  {
+    name = pred ^ "_" ^ name;
+    (* Pure functions: the predicate holds for their result (for any trace) *)
+    attrs = (if effectful f then "[" ^ pred ^ "I]" else "[simp]");
+    assms = [];
+    unfolding = [];
+    using = [];
+    stmts =
+      ( if effectful f then ["Run (" ^ call ^ ") t r \\<Longrightarrow> " ^ pred ^ " t r"]
+        else [pred ^ " t (" ^ call ^ ")"]
+      );
+    proof = "(" ^ unfold_method isa id name ["bind_assoc"] ^ "; " ^ meth ^ ")";
+  }
+  |> apply_lemma_override isa id pred
+
 let preserves_invariant_lemma isa id =
   let f, name, call = get_fun_info isa id in
   {
@@ -708,6 +733,20 @@ let output_cap_lemmas chan (isa : isa) =
 
   filter_funs_for_lemma "exp_fails" isa (fun id f -> IdSet.mem id exc_funs && effectful f)
   |> List.map (exp_fails_lemma isa)
+  |> List.map format_lemma
+  |> List.iter (output_line chan);
+
+  (* Lemmas of all kinds in one pass over the functions, which are in dependency order *)
+  filter_funs isa (fun _ _ -> true)
+  |> List.concat_map (fun id ->
+      let f = Bindings.find id isa.fun_infos in
+      List.filter_map
+        (fun (typ, pred, meth) ->
+          if typ_matches typ f.ret_typ && generate_lemma_for_fun pred isa id then Some (return_lemma isa pred meth id)
+          else None
+        )
+        isa.return_lemmas
+  )
   |> List.map format_lemma
   |> List.iter (output_line chan);
 

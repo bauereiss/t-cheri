@@ -116,7 +116,13 @@ let add_fun_infos_of_def env effect_info exception_funs fun_infos def =
             match funcls with
             | [FCL_aux (FCL_funcl (_, pexp), _)] -> (
                 let pat, _, _, _ = destruct_pexp pexp in
-                let rec get_id p = match unaux_pat p with P_id id -> Some id | P_typ (_, p) -> get_id p | _ -> None in
+                (* Enum members in argument patterns are not argument names *)
+                let rec get_id p =
+                  match unaux_pat p with
+                  | P_id id when not (Type_check.is_enum_member id env) -> Some id
+                  | P_typ (_, p) -> get_id p
+                  | _ -> None
+                in
                 match unaux_pat pat with
                 | P_tuple pats -> Util.option_all (List.map get_id pats)
                 | _ -> Option.map (fun id -> [id]) (get_id pat)

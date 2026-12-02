@@ -40,6 +40,9 @@ type isa = {
   reg_ref_renames : string Bindings.t;
   skip_funs : IdSet.t;
   skip_lemmas : StringSet.t Bindings.t;
+  (* Lemmas about return values: for each (type, predicate, method), every effectful
+     function returning the type gets a lemma "Run (f args) t r ==> predicate t r" *)
+  return_lemmas : (string * string * string) list;
   needed_footprints : IdSet.t;
   invoked_code_reg : string Bindings.t;
   invoked_data_reg : string Bindings.t;
@@ -308,6 +311,14 @@ let load_isa ?isa_thy ~ctx file ast type_env effect_info =
     reg_ref_renames = Bindings.map to_string (optional_bindings (member "reg_ref_renames" arch));
     skip_funs;
     skip_lemmas;
+    return_lemmas =
+      ( match member "return_lemmas" arch with
+      | `Null -> []
+      | json ->
+          convert_each
+            (fun j -> (to_string (member "type" j), to_string (member "pred" j), to_string (member "method" j)))
+            json
+      );
     needed_footprints = optional_idset (member "needed_footprints" arch);
     invoked_code_reg = optional_bindings (member "invoked_code_reg" arch) |> Bindings.map to_string;
     invoked_data_reg = optional_bindings (member "invoked_data_reg" arch) |> Bindings.map to_string;

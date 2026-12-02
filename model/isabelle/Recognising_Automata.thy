@@ -1019,6 +1019,34 @@ lemma accessible_regs_no_writes_run_subset:
   using t Rs no_reg_writes_to_mono[OF m]
   by (auto intro: accessible_regs_no_writes_run)
 
+text \<open>Tracked registers that have not been written yet.  ISA-specific trace assumptions may
+  constrain the values read from them.\<close>
+
+definition unwritten_tracked_regs :: "('cap, 'regval) axiom_state \<Rightarrow> register_name set" where
+  "unwritten_tracked_regs s = tracked_regs ISA - written_tracked_regs s"
+
+lemma unwritten_tracked_regs_initial[simp]:
+  "unwritten_tracked_regs initial = tracked_regs ISA"
+  by (auto simp: unwritten_tracked_regs_def)
+
+lemma unwritten_tracked_regs_no_writes_trace:
+  assumes "\<forall>r \<in> Rs. \<forall>v. E_write_reg r v \<notin> set t"
+    and "Rs \<subseteq> unwritten_tracked_regs s"
+  shows "Rs \<subseteq> unwritten_tracked_regs (run s t)"
+proof (use assms in \<open>induction t arbitrary: s\<close>)
+  case (Cons e t)
+  show ?case
+    using Cons.prems Cons.IH[of "axiom_step s e"]
+    by (auto simp: unwritten_tracked_regs_def)
+qed simp
+
+lemma unwritten_tracked_regs_no_writes_run_subset:
+  assumes t: "Run m t a" and m: "runs_no_reg_writes_to Rs m"
+    and Rs: "Rs \<subseteq> unwritten_tracked_regs s"
+  shows "Rs \<subseteq> unwritten_tracked_regs (run s t)"
+  using assms
+  by (intro unwritten_tracked_regs_no_writes_trace) (auto simp: runs_no_reg_writes_to_def)
+
 named_theorems accessible_regsE
 named_theorems accessible_regsI
 
@@ -1028,12 +1056,21 @@ method accessible_regs_subsetI uses assms =
         \<open>rule subset_trans[OF _ Rs'];
          solves \<open>intro insert_subsetI empty_subsetI insertI1 insertI2\<close>\<close>\<close>)
 
+method unwritten_tracked_regs_subsetI uses assms =
+  (match conclusion in \<open>Rs \<subseteq> unwritten_tracked_regs s\<close> for Rs s \<Rightarrow>
+     \<open>match assms in Rs': "Rs' \<subseteq> unwritten_tracked_regs s" for Rs' \<Rightarrow>
+        \<open>rule subset_trans[OF _ Rs'];
+         solves \<open>intro insert_subsetI empty_subsetI insertI1 insertI2\<close>\<close>\<close>)
+
 method accessible_regs_step uses simp assms =
   ((erule accessible_regsE eqTrueE)
     | (rule accessible_regsI TrueI)
     | (erule accessible_regs_no_writes_run_subset,
        solves \<open>use assms in \<open>no_reg_writes_toI simp: simp\<close>\<close>)
-    | (solves \<open>accessible_regs_subsetI assms: assms\<close>))
+    | (erule unwritten_tracked_regs_no_writes_run_subset,
+       solves \<open>use assms in \<open>no_reg_writes_toI simp: simp\<close>\<close>)
+    | (solves \<open>accessible_regs_subsetI assms: assms\<close>)
+    | (solves \<open>unwritten_tracked_regs_subsetI assms: assms\<close>))
 
 method accessible_regsI_with methods solve uses simp assms =
   ((erule accessible_regsE eqTrueE; accessible_regsI_with solve simp: simp assms: assms)
@@ -1041,7 +1078,11 @@ method accessible_regsI_with methods solve uses simp assms =
     | (erule accessible_regs_no_writes_run_subset,
        solves \<open>use assms in \<open>no_reg_writes_toI simp: simp\<close>\<close>,
        accessible_regsI_with solve simp: simp assms: assms)
+    | (erule unwritten_tracked_regs_no_writes_run_subset,
+       solves \<open>use assms in \<open>no_reg_writes_toI simp: simp\<close>\<close>,
+       accessible_regsI_with solve simp: simp assms: assms)
     | (solves \<open>accessible_regs_subsetI assms: assms\<close>)
+    | (solves \<open>unwritten_tracked_regs_subsetI assms: assms\<close>)
     | (rule non_special_regs_accessible non_special_reg_accessible,
        solves \<open>solve\<close>)
     | solve)

@@ -394,6 +394,11 @@ let traces_enabled_lemma mem for_fetch isa id =
     then ["{" ^ String.concat ", " cap_reg_names ^ "} \\<subseteq> accessible_regs s"]
     else []
   in
+  let tracked_regs_read = IdSet.inter isa.tracked_regs f.trans_regs_read in
+  let tracked_assm =
+    if IdSet.is_empty tracked_regs_read || mem then []
+    else ["{" ^ String.concat ", " (reg_names_of tracked_regs_read) ^ "} \\<subseteq> unwritten_tracked_regs s"]
+  in
   let asr_assm =
     if IdSet.is_empty priv_regs_written || mem then []
     else if IdSet.subset priv_regs_written isa.write_exception_regs then ["system_reg_access s \\<or> ex_traces"]
@@ -469,8 +474,8 @@ let traces_enabled_lemma mem for_fetch isa id =
         if IdSet.disjoint f.trans_calls (IdSet.union isa.load_funs isa.cap_load_funs) then [] else ["load_auth = None"]
   in
   let assms =
-    cap_assm @ asr_assm @ arg_assms @ eq_assms @ ret_typ_assm @ invoked_code_reg_assms @ invoked_data_reg_assms
-    @ invoked_indirect_assms @ load_auth_assms
+    cap_assm @ tracked_assm @ asr_assm @ arg_assms @ eq_assms @ ret_typ_assm @ invoked_code_reg_assms
+    @ invoked_data_reg_assms @ invoked_indirect_assms @ load_auth_assms
   in
   let using = if assms = [] then "" else " assms: assms" in
   let override =

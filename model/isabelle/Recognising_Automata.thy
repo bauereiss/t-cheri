@@ -866,6 +866,7 @@ named_theorems non_cap_exp_split
 
 declare option.split[where P = "non_cap_exp", non_cap_exp_split]
 declare sum.split[where P = "non_cap_exp", non_cap_exp_split]
+declare result.split[where P = "non_cap_exp", non_cap_exp_split]
 declare prod.split[where P = "non_cap_exp", non_cap_exp_split]
 declare bool.split[where P = "non_cap_exp", non_cap_exp_split]
 
@@ -886,6 +887,7 @@ named_theorems non_mem_exp_split
 
 declare option.split[where P = "non_mem_exp", non_mem_exp_split]
 declare sum.split[where P = "non_mem_exp", non_mem_exp_split]
+declare result.split[where P = "non_mem_exp", non_mem_exp_split]
 declare prod.split[where P = "non_mem_exp", non_mem_exp_split]
 declare bool.split[where P = "non_mem_exp", non_mem_exp_split]
 
@@ -2389,6 +2391,7 @@ lemmas traces_enabled_split_base[traces_enabled_split] =
   option.split[where P = "\<lambda>m. traces_enabled m s" for s]
   prod.split[where P = "\<lambda>m. traces_enabled m s" for s]
   sum.split[where P = "\<lambda>m. traces_enabled m s" for s]
+  result.split[where P = "\<lambda>m. traces_enabled m s" for s]
   bool.split[where P = "\<lambda>m. traces_enabled m s" for s]
 
 lemmas traces_enabled_catch_early_return_split_base[traces_enabled_split] =
@@ -2396,6 +2399,7 @@ lemmas traces_enabled_catch_early_return_split_base[traces_enabled_split] =
   option.split[where P = "\<lambda>m. traces_enabled (catch_early_return m) s" for s]
   prod.split[where P = "\<lambda>m. traces_enabled (catch_early_return m) s" for s]
   sum.split[where P = "\<lambda>m. traces_enabled (catch_early_return m) s" for s]
+  result.split[where P = "\<lambda>m. traces_enabled (catch_early_return m) s" for s]
   bool.split[where P = "\<lambda>m. traces_enabled (catch_early_return m) s" for s]
 
 method traces_enabled_foreachM_intro uses assms simp =
@@ -2772,6 +2776,7 @@ named_theorems traces_enabled_split
 declare option.split[where P = "\<lambda>m. traces_enabled m s regs" for s regs, traces_enabled_split]
 declare prod.split[where P = "\<lambda>m. traces_enabled m s regs" for s regs, traces_enabled_split]
 declare sum.split[where P = "\<lambda>m. traces_enabled m s regs" for s regs, traces_enabled_split]
+declare result.split[where P = "\<lambda>m. traces_enabled m s regs" for s regs, traces_enabled_split]
 declare bool.split[where P = "\<lambda>m. traces_enabled m s regs" for s regs, traces_enabled_split]
 
 method traces_enabled_step uses intro elim =

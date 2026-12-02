@@ -342,6 +342,21 @@ lemma runs_no_reg_writes_to_case_bool[intro, simp, runs_no_reg_writes_toI]:
 lemmas runs_no_reg_writes_to_catch_early_return_case_bool[simp, runs_no_reg_writes_toI] =
   bool.split[where P = "\<lambda>m. runs_no_reg_writes_to Rs (catch_early_return m)" for Rs, THEN iffD2]
 
+lemma no_reg_writes_to_case_result[intro, simp, no_reg_writes_toI]:
+  assumes "\<And>a. no_reg_writes_to Rs (f a)" and "\<And>e. no_reg_writes_to Rs (g e)"
+  shows "no_reg_writes_to Rs (case r of Ok a \<Rightarrow> f a | Err e \<Rightarrow> g e)"
+  using assms
+  by (cases r) auto
+
+lemma runs_no_reg_writes_to_case_result[intro, simp, runs_no_reg_writes_toI]:
+  assumes "\<And>a. runs_no_reg_writes_to Rs (f a)" and "\<And>e. runs_no_reg_writes_to Rs (g e)"
+  shows "runs_no_reg_writes_to Rs (case r of Ok a \<Rightarrow> f a | Err e \<Rightarrow> g e)"
+  using assms
+  by (cases r) auto
+
+lemmas runs_no_reg_writes_to_catch_early_return_case_result[simp, runs_no_reg_writes_toI] =
+  result.split[where P = "\<lambda>m. runs_no_reg_writes_to Rs (catch_early_return m)" for Rs, THEN iffD2]
+
 lemma no_reg_writes_to_foreachM[simp, no_reg_writes_toI]:
   assumes "\<And>x vars. no_reg_writes_to Rs (body x vars)"
   shows "no_reg_writes_to Rs (foreachM xs vars body)"
@@ -897,6 +912,12 @@ lemma preserves_invariant_case_sum[preserves_invariantI]:
   shows "traces_preserve_invariant (case x of Inl a \<Rightarrow> f a | Inr b \<Rightarrow> g b)"
   using assms
   by (auto split: sum.splits)
+
+lemma preserves_invariant_case_result[preserves_invariantI]:
+  assumes "\<And>a. traces_preserve_invariant (f a)" and "\<And>e. traces_preserve_invariant (g e)"
+  shows "traces_preserve_invariant (case x of Ok a \<Rightarrow> f a | Err e \<Rightarrow> g e)"
+  using assms
+  by (auto split: result.splits)
 
 lemma preserves_invariant_case_option[preserves_invariantI]:
   assumes "\<And>a. traces_preserve_invariant (f a)" and "traces_preserve_invariant g"

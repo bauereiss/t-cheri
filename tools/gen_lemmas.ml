@@ -104,7 +104,8 @@ let format_fun_call ?(annot_kids = false) ?(extra_renames = Bindings.empty) arch
 (* A proof method unfolding the definition of function id (plus extra facts).  Functions
    defined with "fun" in the generated theory (because of pattern matching in their
    arguments) have no _def theorem; their arguments are split according to the patterns
-   first, so that the equations apply. *)
+   first, so that the equations apply.  The method following the unfolding has to be
+   combined with ";", so that it applies to all cases. *)
 let unfold_method ?(extra_renames = Bindings.empty) isa id name extra =
   if IdSet.mem id isa.fun_defs then (
     let args =
@@ -115,8 +116,8 @@ let unfold_method ?(extra_renames = Bindings.empty) isa id name extra =
     let simps = "unfold " ^ String.concat " " ((name ^ ".simps") :: extra) in
     match args with
     | [] -> simps
-    | [a] -> "cases " ^ a ^ " rule: " ^ name ^ ".cases, clarify, " ^ simps
-    | _ -> "cases \"(" ^ String.concat ", " args ^ ")\" rule: " ^ name ^ ".cases, clarify, " ^ simps
+    | [a] -> "cases " ^ a ^ " rule: " ^ name ^ ".cases; (hypsubst_thin | clarify); " ^ simps
+    | _ -> "cases \"(" ^ String.concat ", " args ^ ")\" rule: " ^ name ^ ".cases; (hypsubst_thin | clarify); " ^ simps
   )
   else "unfold " ^ String.concat " " ((name ^ "_def") :: extra)
 
@@ -147,7 +148,7 @@ let non_cap_exp_lemma isa id : lemma =
     attrs = "[non_cap_expI]";
     assms;
     stmts = ["non_cap_exp (" ^ call ^ ")"];
-    proof = "(" ^ unfold_method isa id name [] ^ ", non_cap_expI)";
+    proof = "(" ^ unfold_method isa id name [] ^ "; non_cap_expI)";
     using;
     unfolding = [];
   }
@@ -160,7 +161,7 @@ let non_mem_exp_lemma isa id =
     attrs = "[non_mem_expI]";
     assms = [];
     stmts = ["non_mem_exp (" ^ call ^ ")"];
-    proof = "(" ^ unfold_method isa id name [] ^ ", non_mem_expI)";
+    proof = "(" ^ unfold_method isa id name [] ^ "; non_mem_expI)";
     using = [];
     unfolding = [];
   }
@@ -187,7 +188,7 @@ let no_reg_writes_to_lemma no_exc isa id =
     stmts = [assm ^ exc_prefix ^ "no_reg_writes_to Rs (" ^ call ^ ")"];
     unfolding = [];
     using = [];
-    proof = "(" ^ unfold_method ~extra_renames isa id name ["bind_assoc"] ^ ", no_reg_writes_toI)";
+    proof = "(" ^ unfold_method ~extra_renames isa id name ["bind_assoc"] ^ "; no_reg_writes_toI)";
   }
   |> apply_lemma_override isa id (exc_prefix ^ "no_reg_writes_to")
 
@@ -314,7 +315,7 @@ let return_caps_derivable_lemma for_fetch isa id =
       ];
     unfolding = [];
     using = [];
-    proof = "(" ^ next_stateI ^ unfold_method ~extra_renames isa id name [] ^ ", derivable_capsI)";
+    proof = "(" ^ next_stateI ^ unfold_method ~extra_renames isa id name [] ^ "; derivable_capsI)";
   }
   |> apply_lemma_override isa id
        (if for_fetch && has_override isa id "derivable_caps_fetch" then "derivable_caps_fetch" else "derivable_caps")
@@ -485,7 +486,7 @@ let traces_enabled_lemma mem for_fetch isa id =
     stmts = ["traces_enabled (" ^ call ^ ") s"];
     proof =
       ( if IdSet.mem id isa.fun_defs then
-          "(" ^ unfold_method ~extra_renames isa id name ["bind_assoc"] ^ ", traces_enabledI" ^ using ^ ")"
+          "(" ^ unfold_method ~extra_renames isa id name ["bind_assoc"] ^ "; traces_enabledI" ^ using ^ ")"
         else "(traces_enabledI" ^ using ^ ")"
       );
   }
@@ -629,7 +630,7 @@ let exp_fails_lemma isa id =
     stmts = ["exp_fails (" ^ call ^ ")"];
     proof =
       ( if IdSet.mem id isa.fun_defs then
-          "(" ^ unfold_method isa id name ["bind_assoc"] ^ ", auto elim!: Run_bindE Run_ifE Run_letE)"
+          "(" ^ unfold_method isa id name ["bind_assoc"] ^ "; auto elim!: Run_bindE Run_ifE Run_letE)"
         else "(auto elim!: Run_bindE Run_ifE Run_letE)"
       );
   }
@@ -642,7 +643,7 @@ let preserves_invariant_lemma isa id =
     attrs = "[runs_preserve_invariantI]";
     assms = [];
     stmts = ["runs_preserve_invariant (liftS (" ^ call ^ ")) cheri_invariant"];
-    proof = "(" ^ unfold_method isa id name ["bind_assoc"; "liftState_simp"; "comp_def"] ^ ", preserves_invariantI)";
+    proof = "(" ^ unfold_method isa id name ["bind_assoc"; "liftState_simp"; "comp_def"] ^ "; preserves_invariantI)";
     using = [];
     unfolding = [];
   }

@@ -171,7 +171,9 @@ let read_isa_names file =
         match find_def (i + 1) with
         | Some (j, isa_name) ->
             let is_fun = not (String.starts_with ~prefix:"definition" lines.(j)) in
-            names := StringMap.add lem_name (isa_name, args_of isa_name j, is_fun) !names
+            (* The equations of functions defined with "fun" have patterns, not argument names *)
+            let args = if is_fun then None else args_of isa_name j in
+            names := StringMap.add lem_name (isa_name, args, is_fun) !names
         | None -> ()
       )
     )

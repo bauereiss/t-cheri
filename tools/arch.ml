@@ -106,7 +106,7 @@ let read_isa_names file =
   let ident_re = Str.regexp {|^[A-Za-z][A-Za-z0-9_']*$|} in
   let names = ref StringMap.empty in
   let rec find_def i =
-    if i >= n || i > 0 && Str.string_match val_re lines.(i) 0 then None
+    if i >= n || (i > 0 && Str.string_match val_re lines.(i) 0) then None
     else if Str.string_match def_re lines.(i) 0 then Some (i, Str.matched_group 2 lines.(i))
     else find_def (i + 1)
   in
@@ -170,10 +170,7 @@ let load_isa ?isa_thy ~ctx file ast type_env effect_info =
     | Some assoc ->
         let open Callgraph in
         let to_node json = Function (mk_id (to_string json)) in
-        let to_nodeset = function
-          | Some json -> NodeSet.of_list (convert_each to_node json)
-          | None -> NodeSet.empty
-        in
+        let to_nodeset = function Some json -> NodeSet.of_list (convert_each to_node json) | None -> NodeSet.empty in
         let roots = to_nodeset (List.assoc_opt "roots" assoc) in
         let cuts = to_nodeset (List.assoc_opt "cuts" assoc) in
         let g = G.prune roots cuts (graph_of_ast ast) in

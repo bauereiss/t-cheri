@@ -116,9 +116,7 @@ let add_fun_infos_of_def env effect_info exception_funs fun_infos def =
             match funcls with
             | [FCL_aux (FCL_funcl (_, pexp), _)] -> (
                 let pat, _, _, _ = destruct_pexp pexp in
-                let rec get_id p =
-                  match unaux_pat p with P_id id -> Some id | P_typ (_, p) -> get_id p | _ -> None
-                in
+                let rec get_id p = match unaux_pat p with P_id id -> Some id | P_typ (_, p) -> get_id p | _ -> None in
                 match unaux_pat pat with
                 | P_tuple pats -> Util.option_all (List.map get_id pats)
                 | _ -> Option.map (fun id -> [id]) (get_id pat)
@@ -134,7 +132,9 @@ let add_fun_infos_of_def env effect_info exception_funs fun_infos def =
           let regs_read_no_exc = if fails then IdSet.empty else regs_read in
           let regs_written = merge (List.map regs_written_in_exp exps) in
           let regs_written_no_exc = if fails then IdSet.empty else regs_written in
-          let trans field init = List.map (fun (_, info) -> field info) calls_infos |> List.fold_left IdSet.union init in
+          let trans field init =
+            List.map (fun (_, info) -> field info) calls_infos |> List.fold_left IdSet.union init
+          in
           let trans_no_exc field init = if fails then IdSet.empty else trans field init in
           let typquant, arg_typs, ret_typ =
             match Type_check.Env.get_val_spec_orig id env with

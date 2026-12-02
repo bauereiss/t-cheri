@@ -22,6 +22,7 @@ type isa = {
   cap_regs : IdSet.t;
   read_privileged_regs : IdSet.t;
   write_privileged_regs : IdSet.t;
+  tracked_regs : IdSet.t;
   read_exception_regs : IdSet.t;
   write_exception_regs : IdSet.t;
   system_access_checks : IdSet.t;
@@ -289,6 +290,7 @@ let load_isa ?isa_thy ~ctx file ast type_env effect_info =
     cap_regs;
     read_privileged_regs = optional_idset (member "read_privileged_regs" arch);
     write_privileged_regs = optional_idset (member "write_privileged_regs" arch);
+    tracked_regs = optional_idset (member "tracked_regs" arch);
     read_exception_regs = optional_idset (member "read_exception_regs" arch);
     write_exception_regs = optional_idset (member "write_exception_regs" arch);
     system_access_checks = optional_idset (member "system_access_checks" arch);

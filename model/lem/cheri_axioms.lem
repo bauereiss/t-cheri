@@ -48,6 +48,10 @@ type isa 'cap 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'p
      write_privileged_regs : set register_name;
      read_exception_regs : set register_name;
      write_exception_regs : set register_name;
+     (* Registers whose writes are recorded by the recognising automata (in
+        addition to writes of tagged capabilities to PCC/IDC registers), so that
+        ISA-specific trace assumptions can refer to reads before writes *)
+     tracked_regs : set register_name;
      is_translation_event : cevent 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval -> bool;
      translate_address : address -> acctype -> ctrace 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval -> maybe address |>
 

@@ -46,6 +46,7 @@ let bitvector_kid env typ =
 let returns_cap isa f = is_cap_typ isa f.ret_typ
 let is_cap_fun isa f =
   has_mem_eff f || uses isa.cap_regs f || reads isa.read_privileged_regs f || writes isa.write_privileged_regs f
+  || writes isa.tracked_regs f
 let cap_funs isa =
   Bindings.filter (fun _ f -> is_cap_fun isa f) isa.fun_infos |> Bindings.bindings |> List.map fst |> IdSet.of_list
 
@@ -538,7 +539,9 @@ let read_non_cap_regs_lemma isa : lemma =
 
 let write_non_cap_regs_lemma isa : lemma =
   let regs = State.find_registers isa.ast.defs |> List.map (fun (_, id, _) -> id) |> IdSet.of_list in
-  let non_cap_regs = IdSet.elements (IdSet.diff regs (IdSet.union isa.cap_regs isa.write_privileged_regs)) in
+  let non_cap_regs =
+    IdSet.elements (IdSet.diff regs (IdSet.union isa.cap_regs (IdSet.union isa.write_privileged_regs isa.tracked_regs)))
+  in
   let stmts = List.map (fun r -> "\\<And>v. non_cap_exp (write_reg " ^ mangle_reg_ref isa r ^ " v)") non_cap_regs in
   {
     name = "non_cap_exp_write_non_cap_regs";
@@ -564,7 +567,7 @@ let write_regs_lemma isa =
     "\\<And>" ^ var ^ ". " ^ cap_assm ^ asr_assm ^ "traces_enabled (write_reg " ^ mangle_reg_ref isa r ^ " " ^ var
     ^ ") s"
   in
-  let regs = IdSet.elements (IdSet.union isa.cap_regs isa.write_privileged_regs) in
+  let regs = IdSet.elements (IdSet.union isa.cap_regs (IdSet.union isa.write_privileged_regs isa.tracked_regs)) in
   let stmts = List.map stmt regs in
   {
     name = "traces_enabled_write_regs";

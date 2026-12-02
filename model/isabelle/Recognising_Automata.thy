@@ -271,6 +271,7 @@ record ('cap, 'regval) axiom_state =
   system_reg_access :: bool
   read_from_KCC :: "'regval set"
   written_regs :: "string set"
+  written_tracked_regs :: "string set"
 
 definition "accessed_mem_caps s \<equiv> snd ` (mem_cap_loads s)"
 
@@ -294,7 +295,8 @@ definition axiom_step :: "('cap, 'regval) axiom_state \<Rightarrow> ('abort, 'ba
                      mem_cap_loads = mem_cap_loads s \<union> mem_cap_loads_of_ev e,
                      system_reg_access = system_reg_access s \<or> allows_system_reg_access (accessible_regs s) e,
                      read_from_KCC = read_from_KCC s \<union> {v. \<exists>r \<in> KCC ISA. e = E_read_reg r v},
-                     written_regs = written_regs s \<union> {r. \<exists>v c. e = E_write_reg r v \<and> c \<in> caps_of_regval ISA v \<and> is_tagged_method CC c}\<rparr>"
+                     written_regs = written_regs s \<union> {r. \<exists>v c. e = E_write_reg r v \<and> c \<in> caps_of_regval ISA v \<and> is_tagged_method CC c},
+                     written_tracked_regs = written_tracked_regs s \<union> {r \<in> tracked_regs ISA. \<exists>v. e = E_write_reg r v}\<rparr>"
 
 lemma step_selectors[simp]:
   "accessed_reg_caps (axiom_step s e) = accessed_reg_caps s \<union> accessed_reg_caps_of_ev (accessible_regs s) e"
@@ -303,9 +305,10 @@ lemma step_selectors[simp]:
   "system_reg_access (axiom_step s e) \<longleftrightarrow> system_reg_access s \<or> allows_system_reg_access (accessible_regs s) e"
   "read_from_KCC (axiom_step s e) = read_from_KCC s \<union> {v. \<exists>r \<in> KCC ISA. e = E_read_reg r v}"
   "written_regs (axiom_step s e) = written_regs s \<union> {r. \<exists>v c. e = E_write_reg r v \<and> c \<in> caps_of_regval ISA v \<and> is_tagged_method CC c}"
+  "written_tracked_regs (axiom_step s e) = written_tracked_regs s \<union> {r \<in> tracked_regs ISA. \<exists>v. e = E_write_reg r v}"
   by (auto simp: axiom_step_def accessed_mem_caps_def image_Un)
 
-abbreviation "initial \<equiv> \<lparr>accessed_reg_caps = {}, mem_cap_loads = {}, system_reg_access = False, read_from_KCC = {}, written_regs = {}\<rparr>"
+abbreviation "initial \<equiv> \<lparr>accessed_reg_caps = {}, mem_cap_loads = {}, system_reg_access = False, read_from_KCC = {}, written_regs = {}, written_tracked_regs = {}\<rparr>"
 
 lemma accessible_regs_initial_iff[simp]:
   "r \<in> accessible_regs initial \<longleftrightarrow> r \<notin> read_privileged_regs ISA"
@@ -443,7 +446,7 @@ definition non_cap_reg :: "('regstate, 'regval, 'a) register_ref \<Rightarrow> b
 
 fun non_cap_event :: "('abort, 'barrier, 'cache_op, 'fault, 'tlb_op, 'tstart, 'tend, 'mem_acc, ('pa::len) word, 'addr_space, 'regval) event \<Rightarrow> bool" where
   "non_cap_event (E_read_reg r v) = (r \<notin> PCC ISA \<union> IDC ISA \<union> KCC ISA \<union> read_privileged_regs ISA \<and> caps_of_regval ISA v = {})"
-| "non_cap_event (E_write_reg r v) = (r \<notin> PCC ISA \<union> IDC ISA \<union> KCC ISA \<union> write_privileged_regs ISA \<and> caps_of_regval ISA v = {})"
+| "non_cap_event (E_write_reg r v) = (r \<notin> PCC ISA \<union> IDC ISA \<union> KCC ISA \<union> write_privileged_regs ISA \<union> tracked_regs ISA \<and> caps_of_regval ISA v = {})"
 | "non_cap_event (E_mem_read _ _) = False"
 | "non_cap_event (E_mem_write _ _ _ _) = False"
 | "non_cap_event _ = True"
@@ -497,7 +500,7 @@ lemma non_cap_event_axiom_step_inv:
   assumes "non_cap_event e"
   shows "axiom_step s e = s"
   using assms
-  by (elim non_cap_event.elims) (auto simp: step_defs bind_eq_Some_conv split: option.splits)
+  by (elim non_cap_event.elims) (cases s; auto simp: step_defs bind_eq_Some_conv split: option.splits)+
 
 lemma non_cap_trace_run_inv:
   assumes "non_cap_trace t"
@@ -890,7 +893,7 @@ lemma
   by (auto elim!: Read_reg_TracesE Write_reg_TracesE split: option.splits)
 
 lemma non_cap_exp_write_non_cap_reg:
-  assumes "non_cap_reg r" and "name r \<notin> write_privileged_regs ISA"
+  assumes "non_cap_reg r" and "name r \<notin> write_privileged_regs ISA" and "name r \<notin> tracked_regs ISA"
   shows "non_cap_exp (write_reg r v)"
   using assms
   unfolding write_reg_def
@@ -936,7 +939,7 @@ method non_mem_expI uses simp intro =
 
 lemma Run_write_reg_no_cap[trace_simp]:
   assumes "Run (write_reg r v) t a"
-    and "non_cap_reg r"
+    and "non_cap_reg r" and "name r \<notin> tracked_regs ISA"
   shows "run s t = s"
   using assms
   by (cases s) (auto simp: write_reg_def step_defs non_cap_reg_def elim!: Write_reg_TracesE)
@@ -946,7 +949,8 @@ lemma Run_write_reg_run_gen:
   shows "run s t =
            s\<lparr>written_regs := written_regs s \<union>
                                 (if (\<exists>c \<in> caps_of_regval ISA (regval_of r v). is_tagged_method CC c)
-                                 then {name r} else {})\<rparr>"
+                                 then {name r} else {}),
+             written_tracked_regs := written_tracked_regs s \<union> ({name r} \<inter> tracked_regs ISA)\<rparr>"
   using assms
   by (cases s) (auto simp: write_reg_def step_defs elim!: Write_reg_TracesE)
 

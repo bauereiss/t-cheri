@@ -705,6 +705,40 @@ lemma non_cap_exp_choose_bitvector[non_cap_expI, simp]:
   "non_cap_exp (choose_bitvector BC RV descr n)"
   by (auto simp: choose_bitvector_def intro: non_cap_expI)
 
+text \<open>Outcomes of the concurrency interface other than memory accesses.\<close>
+
+lemma non_cap_exp_outcomes[non_cap_expI]:
+  "non_cap_exp (sail_mem_address_announce req)"
+  "non_cap_exp (sail_translation_start ts)"
+  "non_cap_exp (sail_translation_end te)"
+  "non_cap_exp (instr_announce i)"
+  "non_cap_exp (branch_announce BC sz addr)"
+  "non_cap_exp (sail_barrier b)"
+  "non_cap_exp (sail_cache_op c)"
+  "non_cap_exp (sail_tlbi op)"
+  "non_cap_exp (sail_take_exception f)"
+  "non_cap_exp (sail_return_exception pa)"
+  by (auto simp: non_cap_exp_def non_cap_trace_def sail_mem_address_announce_def sail_translation_start_def
+                 sail_translation_end_def instr_announce_def branch_announce_def sail_barrier_def
+                 sail_cache_op_def sail_tlbi_def sail_take_exception_def sail_return_exception_def
+                 Traces_iff_Cons)
+
+lemma non_mem_exp_outcomes[non_mem_expI]:
+  "non_mem_exp (sail_mem_address_announce req)"
+  "non_mem_exp (sail_translation_start ts)"
+  "non_mem_exp (sail_translation_end te)"
+  "non_mem_exp (instr_announce i)"
+  "non_mem_exp (branch_announce BC sz addr)"
+  "non_mem_exp (sail_barrier b)"
+  "non_mem_exp (sail_cache_op c)"
+  "non_mem_exp (sail_tlbi op)"
+  "non_mem_exp (sail_take_exception f)"
+  "non_mem_exp (sail_return_exception pa)"
+  by (auto simp: non_mem_exp_def non_mem_trace_def sail_mem_address_announce_def sail_translation_start_def
+                 sail_translation_end_def instr_announce_def branch_announce_def sail_barrier_def
+                 sail_cache_op_def sail_tlbi_def sail_take_exception_def sail_return_exception_def
+                 Traces_iff_Cons)
+
 lemma non_cap_exp_undefined_bitvector[non_cap_expI]:
   "non_cap_exp (undefined_bitvector BC RV n)"
   by (auto simp add: undefined_bitvector_def simp del: repeat.simps intro: non_cap_expI)

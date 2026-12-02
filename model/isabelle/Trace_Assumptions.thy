@@ -342,6 +342,36 @@ lemma runs_no_reg_writes_to_case_bool[intro, simp, runs_no_reg_writes_toI]:
 lemmas runs_no_reg_writes_to_catch_early_return_case_bool[simp, runs_no_reg_writes_toI] =
   bool.split[where P = "\<lambda>m. runs_no_reg_writes_to Rs (catch_early_return m)" for Rs, THEN iffD2]
 
+lemma no_reg_writes_to_case_option[intro, simp, no_reg_writes_toI]:
+  assumes "no_reg_writes_to Rs m" and "\<And>a. no_reg_writes_to Rs (f a)"
+  shows "no_reg_writes_to Rs (case x of None \<Rightarrow> m | Some a \<Rightarrow> f a)"
+  using assms
+  by (cases x) auto
+
+lemma runs_no_reg_writes_to_case_option[intro, simp, runs_no_reg_writes_toI]:
+  assumes "runs_no_reg_writes_to Rs m" and "\<And>a. runs_no_reg_writes_to Rs (f a)"
+  shows "runs_no_reg_writes_to Rs (case x of None \<Rightarrow> m | Some a \<Rightarrow> f a)"
+  using assms
+  by (cases x) auto
+
+lemmas runs_no_reg_writes_to_catch_early_return_case_option[simp, runs_no_reg_writes_toI] =
+  option.split[where P = "\<lambda>m. runs_no_reg_writes_to Rs (catch_early_return m)" for Rs, THEN iffD2]
+
+lemma no_reg_writes_to_case_sum[intro, simp, no_reg_writes_toI]:
+  assumes "\<And>a. no_reg_writes_to Rs (f a)" and "\<And>b. no_reg_writes_to Rs (g b)"
+  shows "no_reg_writes_to Rs (case x of Inl a \<Rightarrow> f a | Inr b \<Rightarrow> g b)"
+  using assms
+  by (cases x) auto
+
+lemma runs_no_reg_writes_to_case_sum[intro, simp, runs_no_reg_writes_toI]:
+  assumes "\<And>a. runs_no_reg_writes_to Rs (f a)" and "\<And>b. runs_no_reg_writes_to Rs (g b)"
+  shows "runs_no_reg_writes_to Rs (case x of Inl a \<Rightarrow> f a | Inr b \<Rightarrow> g b)"
+  using assms
+  by (cases x) auto
+
+lemmas runs_no_reg_writes_to_catch_early_return_case_sum[simp, runs_no_reg_writes_toI] =
+  sum.split[where P = "\<lambda>m. runs_no_reg_writes_to Rs (catch_early_return m)" for Rs, THEN iffD2]
+
 lemma no_reg_writes_to_case_result[intro, simp, no_reg_writes_toI]:
   assumes "\<And>a. no_reg_writes_to Rs (f a)" and "\<And>e. no_reg_writes_to Rs (g e)"
   shows "no_reg_writes_to Rs (case r of Ok a \<Rightarrow> f a | Err e \<Rightarrow> g e)"

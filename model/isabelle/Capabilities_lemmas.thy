@@ -62,8 +62,12 @@ lemma leq_cap_get_mem_region_subseteq:
   using assms
   by (auto simp: leq_cap_def leq_bounds_def get_mem_region_base_upt_top)
 
+text \<open>The parameter \<open>sealed_clear_global_allowed\<close> determines whether the global flag of
+  sealed capabilities may be cleared (see \<open>cap_derivable_bounded\<close>).\<close>
+
 locale Capabilities =
   fixes CC :: "'cap Capability_class"
+    and sealed_clear_global_allowed :: bool
   assumes is_tagged_seal[simp]: "\<And>c t. is_tagged_method CC (seal_method CC c t) = is_tagged_method CC c"
     and is_tagged_unseal[simp]: "\<And>c. is_tagged_method CC (unseal_method CC c) = is_tagged_method CC c"
     and is_tagged_clear_global[simp]: "\<And>c. is_tagged_method CC (clear_global_method CC c) = is_tagged_method CC c"
@@ -98,6 +102,9 @@ inductive_set derivable :: "'cap set \<Rightarrow> 'cap set" for C :: "'cap set"
       \<not>is_sealed_method CC c';
       is_sentry_method CC (seal_method CC c' otype) \<or> is_indirect_sentry CC (seal_method CC c' otype)\<rbrakk> \<Longrightarrow>
      seal_method CC c' otype \<in> derivable C"
+| SealedClearGlobal:
+    "\<lbrakk>c' \<in> derivable C; is_tagged_method CC c'; is_sealed_method CC c'; sealed_clear_global_allowed\<rbrakk> \<Longrightarrow>
+     clear_global_method CC c' \<in> derivable C"
 
 lemma derivable_mono:
   assumes "C \<subseteq> C'"
@@ -105,16 +112,16 @@ lemma derivable_mono:
 proof
   fix c
   assume "c \<in> derivable C"
-  then show "c \<in> derivable C'" using assms by induction (auto intro: derivable.intros)
+  then show "c \<in> derivable C'" using assms by induction (blast intro: derivable.intros)+
 qed
 
 lemma cap_derivable_bounded_gteq:
-  assumes c: "cap_derivable_bounded CC n C c"
+  assumes c: "cap_derivable_bounded CC sealed_clear_global_allowed n C c"
     and m: "m \<ge> n"
-  shows "cap_derivable_bounded CC m C c"
+  shows "cap_derivable_bounded CC sealed_clear_global_allowed m C c"
 proof -
   from m obtain k where "m = n + k" using less_iff_Suc_add[of n m] by auto
-  also have "cap_derivable_bounded CC (n + k) C c" using c by (induction k) (auto)
+  also have "cap_derivable_bounded CC sealed_clear_global_allowed (n + k) C c" using c by (induction k) (auto)
   finally show ?thesis .
 qed
 
@@ -138,7 +145,7 @@ proof
   proof
     fix c
     assume "c \<in> derivable (C \<union> C')"
-    then show "c \<in> derivable C" using assms by induction (auto intro: derivable.intros)
+    then show "c \<in> derivable C" using assms by induction (blast intro: derivable.intros)+
   qed
   show "derivable C \<subseteq> derivable (C \<union> C')" by (intro derivable_mono) auto
 qed
@@ -147,7 +154,7 @@ lemma derivable_minus_subseteq: "derivable (C - C') \<subseteq> derivable C"
 proof
   fix c
   assume "c \<in> derivable (C - C')"
-  then show "c \<in> derivable C" by induction (auto intro: derivable.intros)
+  then show "c \<in> derivable C" by induction (blast intro: derivable.intros)+
 qed
 
 lemma derivable_Int1_subset:
@@ -158,59 +165,74 @@ lemma derivable_Int2_subset:
   "derivable (A \<inter> B) \<subseteq> derivable B"
   by (intro derivable_mono) auto
 
-lemma cap_derivable_iff_derivable: "cap_derivable CC C c \<longleftrightarrow> c \<in> derivable C"
+lemma cap_derivable_iff_derivable: "cap_derivable CC sealed_clear_global_allowed C c \<longleftrightarrow> c \<in> derivable C"
 proof
-  assume "cap_derivable CC C c"
-  then obtain n where c: "cap_derivable_bounded CC n C c" by (auto simp: cap_derivable_def)
+  assume "cap_derivable CC sealed_clear_global_allowed C c"
+  then obtain n where c: "cap_derivable_bounded CC sealed_clear_global_allowed n C c" by (auto simp: cap_derivable_def)
   then show "c \<in> derivable C"
-    by (induction CC \<equiv> CC n C c rule: cap_derivable_bounded.induct)
-       (auto intro: derivable.intros)
+  proof (induction n arbitrary: c)
+    case 0
+    then show ?case by (auto intro: derivable.Copy)
+  next
+    case (Suc n)
+    from Suc.prems show ?case
+      unfolding cap_derivable_bounded.simps
+      by (elim disjE exE conjE) (blast intro: derivable.intros dest: Suc.IH)+
+  qed
 next
   assume c: "c \<in> derivable C"
-  then have "\<exists>n. cap_derivable_bounded CC n C c"
+  then have "\<exists>n. cap_derivable_bounded CC sealed_clear_global_allowed n C c"
   proof (induction rule: derivable.induct)
     case (Copy c)
-    then have "cap_derivable_bounded CC 0 C c" by auto
+    then have "cap_derivable_bounded CC sealed_clear_global_allowed 0 C c" by auto
     then show ?case by blast
   next
     case (Restrict c' c)
-    then obtain n where "cap_derivable_bounded CC n C c'" by auto
-    then have "cap_derivable_bounded CC (Suc n) C c" using Restrict.hyps by auto
+    then obtain n where "cap_derivable_bounded CC sealed_clear_global_allowed n C c'" by auto
+    then have "cap_derivable_bounded CC sealed_clear_global_allowed (Suc n) C c" using Restrict.hyps by auto
     then show ?case by blast
   next
     case (Unseal c' c'')
     then obtain n' n''
-      where "cap_derivable_bounded CC n' C c'" and "cap_derivable_bounded CC n'' C c''"
+      where "cap_derivable_bounded CC sealed_clear_global_allowed n' C c'" and "cap_derivable_bounded CC sealed_clear_global_allowed n'' C c''"
       by blast
-    then have "cap_derivable_bounded CC (max n' n'') C c'"
-      and "cap_derivable_bounded CC (max n' n'') C c''"
+    then have "cap_derivable_bounded CC sealed_clear_global_allowed (max n' n'') C c'"
+      and "cap_derivable_bounded CC sealed_clear_global_allowed (max n' n'') C c''"
       by (auto intro: cap_derivable_bounded_gteq)
-    then have "cap_derivable_bounded CC (Suc (max n' n'')) C (clear_global_unless CC (is_global_method CC c'') (unseal_method CC c'))"
+    then have "cap_derivable_bounded CC sealed_clear_global_allowed (Suc (max n' n'')) C (clear_global_unless CC (is_global_method CC c'') (unseal_method CC c'))"
       using Unseal.hyps
       by auto
     then show ?case by blast
   next
     case (Seal c' c'')
     then obtain n' n''
-      where "cap_derivable_bounded CC n' C c'" and "cap_derivable_bounded CC n'' C c''"
+      where "cap_derivable_bounded CC sealed_clear_global_allowed n' C c'" and "cap_derivable_bounded CC sealed_clear_global_allowed n'' C c''"
       by blast
-    then have "cap_derivable_bounded CC (max n' n'') C c'"
-      and "cap_derivable_bounded CC (max n' n'') C c''"
+    then have "cap_derivable_bounded CC sealed_clear_global_allowed (max n' n'') C c'"
+      and "cap_derivable_bounded CC sealed_clear_global_allowed (max n' n'') C c''"
       by (auto intro: cap_derivable_bounded_gteq)
-    then have "cap_derivable_bounded CC (Suc (max n' n'')) C (seal_method CC c' (get_cursor_method CC c''))"
+    then have "cap_derivable_bounded CC sealed_clear_global_allowed (Suc (max n' n'')) C (seal_method CC c' (get_cursor_method CC c''))"
       using Seal.hyps
       by auto
     then show ?case by blast
   next
     case (SealEntry c' otype)
-    then obtain n where "cap_derivable_bounded CC n C c'"
+    then obtain n where "cap_derivable_bounded CC sealed_clear_global_allowed n C c'"
       by blast
-    then have "cap_derivable_bounded CC (Suc n) C (seal_method CC c' otype)"
+    then have "cap_derivable_bounded CC sealed_clear_global_allowed (Suc n) C (seal_method CC c' otype)"
       using SealEntry.hyps
       by auto
     then show ?case by blast
+  next
+    case (SealedClearGlobal c')
+    then obtain n where "cap_derivable_bounded CC sealed_clear_global_allowed n C c'"
+      by blast
+    then have "cap_derivable_bounded CC sealed_clear_global_allowed (Suc n) C (clear_global_method CC c')"
+      using SealedClearGlobal.hyps
+      by auto
+    then show ?case by blast
   qed
-  then show "cap_derivable CC C c" by (simp add: cap_derivable_def)
+  then show "cap_derivable CC sealed_clear_global_allowed C c" by (simp add: cap_derivable_def)
 qed
 
 end
@@ -224,6 +246,12 @@ locale Capabilities_Bounds_Invariants = Capabilities +
     and top_clear_global_eq: "\<And>c cond. get_top_method CC (clear_global_unless CC cond c) = get_top_method CC c"
 begin
 
+lemma base_top_clear_global_eq:
+  "get_base_method CC (clear_global_method CC c) = get_base_method CC c"
+  "get_top_method CC (clear_global_method CC c) = get_top_method CC c"
+  using base_clear_global_eq[of False c] top_clear_global_eq[of False c]
+  by (auto simp: clear_global_unless_def)
+
 lemma derivable_base_leq_top:
   assumes "\<forall>c \<in> C. is_tagged_method CC c \<longrightarrow> get_base_method CC c \<le> get_top_method CC c"
   shows "\<forall>c \<in> derivable C. is_tagged_method CC c \<longrightarrow> get_base_method CC c \<le> get_top_method CC c"
@@ -233,13 +261,14 @@ proof (intro ballI impI)
   then show "get_base_method CC c \<le> get_top_method CC c"
     using assms
     by (induction rule: derivable.induct)
-       (auto simp: leq_cap_def leq_bounds_def base_seal_eq top_seal_eq base_unseal_eq top_unseal_eq base_clear_global_eq top_clear_global_eq)
+       (auto simp: leq_cap_def leq_bounds_def base_seal_eq top_seal_eq base_unseal_eq top_unseal_eq base_clear_global_eq top_clear_global_eq
+                   base_top_clear_global_eq)
 qed
 
 end
 
-locale Capabilities_Invariant = Capabilities CC
-  for CC :: "'cap Capability_class" +
+locale Capabilities_Invariant = Capabilities CC sealed_clear_global_allowed
+  for CC :: "'cap Capability_class" and sealed_clear_global_allowed :: bool +
   fixes cap_invariant :: "'cap \<Rightarrow> bool"
   assumes leq_cap_invariant: "\<And>c c'. cap_invariant c \<Longrightarrow> leq_cap CC c' c \<Longrightarrow> is_tagged_method CC c \<Longrightarrow> is_tagged_method CC c' \<Longrightarrow> cap_invariant c'"
     and seal_cap_invariant: "\<And>c otype. cap_invariant c \<Longrightarrow> is_tagged_method CC c \<Longrightarrow> cap_invariant (seal_method CC c otype)"

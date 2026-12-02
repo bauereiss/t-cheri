@@ -121,16 +121,22 @@ let invokable cc cd =
 val clear_global_unless : forall 'cap. Capability 'cap => bool -> 'cap -> 'cap
 let clear_global_unless g c = if g then c else clear_global c
 
-(* Derivation of capabilities, bounded by derivation depth to guarantee termination *)
-val cap_derivable_bounded : forall 'cap. Capability 'cap, SetType 'cap, Eq 'cap => nat -> set 'cap -> 'cap -> bool
-let rec cap_derivable_bounded n C c = match n with
+(* Derivation of capabilities, bounded by derivation depth to guarantee termination.
+
+   If sealed_clear_global is set, then the global flag of a sealed capability may
+   be cleared.  Some ISAs treat the global flag as an information-flow label rather
+   than an architectural permission, which may be reduced even on sealed
+   capabilities (e.g. the CHERI extension of RISC-V, see its Zylevels1 extension). *)
+val cap_derivable_bounded : forall 'cap. Capability 'cap, SetType 'cap, Eq 'cap => bool -> nat -> set 'cap -> 'cap -> bool
+let rec cap_derivable_bounded sealed_clear_global n C c = match n with
   | 0 -> (c IN C)
   | n+1 ->
-     (exists c'. cap_derivable_bounded n C c' && leq_cap c c') ||
-     (exists c' otype. cap_derivable_bounded n C c' && is_tagged c' && not (is_sealed c') && seal c' otype = c && (is_sentry c || is_indirect_sentry c)) ||
+     (exists c'. cap_derivable_bounded sealed_clear_global n C c' && leq_cap c c') ||
+     (exists c' otype. cap_derivable_bounded sealed_clear_global n C c' && is_tagged c' && not (is_sealed c') && seal c' otype = c && (is_sentry c || is_indirect_sentry c)) ||
+     (sealed_clear_global && (exists c'. cap_derivable_bounded sealed_clear_global n C c' && is_tagged c' && is_sealed c' && clear_global c' = c)) ||
      (exists c' c''.
-        cap_derivable_bounded n C c' &&
-        cap_derivable_bounded n C c'' &&
+        cap_derivable_bounded sealed_clear_global n C c' &&
+        cap_derivable_bounded sealed_clear_global n C c'' &&
         is_tagged c' && is_tagged c'' && not (is_sealed c'') &&
         get_cursor c'' IN get_mem_region c'' &&
         ((is_sealed c' && permits_unseal c'' && get_obj_type c' = get_cursor c'' && clear_global_unless (is_global c'') (unseal c') = c) ||
@@ -144,7 +150,7 @@ declare termination_argument cap_derivable_bounded = automatic
    but one capabilities in C are sealed, up to n-1 unsealing operations and
    possibly a restriction and a sealing operation might be necessary to derive
    the desired capability. *)
-let cap_derivable C c = (exists n. cap_derivable_bounded n C c)
+let cap_derivable sealed_clear_global C c = (exists n. cap_derivable_bounded sealed_clear_global n C c)
 
 val reads_from_reg : forall 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval. cevent 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval -> maybe register_name
 let reads_from_reg e = match e with

@@ -1461,7 +1461,7 @@ proof -
       unfolding accepts_from_iff_all_enabled_final
       by auto
     from enabled_writes_mem_capD[OF this w']
-    show "cap_derivable CC (initial_caps \<union> available_caps CC ISA i t) c"
+    show "cap_derivable CC (sealed_clear_global ISA) (initial_caps \<union> available_caps CC ISA i t) c"
       by (auto simp: cap_derivable_iff_derivable)
   qed
 qed

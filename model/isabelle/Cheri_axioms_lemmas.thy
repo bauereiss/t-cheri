@@ -2,10 +2,10 @@ theory Cheri_axioms_lemmas
 imports Capabilities_lemmas Cheri_axioms
 begin
 
-locale Capability_ISA = Capabilities CC
-  for CC :: "'cap Capability_class" +
-  fixes ISA :: "('cap, 'abort, 'barrier, 'cache_op, 'fault, 'tlb_op, 'tstart, 'tend, 'mem_acc, 'pa::len, 'addr_space, 'regval, 'instr, 'e) isa"
-    and initial_caps :: "'cap set"
+locale Capability_ISA = Capabilities CC "sealed_clear_global ISA"
+  for CC :: "'cap Capability_class"
+  and ISA :: "('cap, 'abort, 'barrier, 'cache_op, 'fault, 'tlb_op, 'tstart, 'tend, 'mem_acc, 'pa::len, 'addr_space, 'regval, 'instr, 'e) isa" +
+  fixes initial_caps :: "'cap set"
 
 abbreviation "instr_trace instr t \<equiv> \<lparr>trace = t, trace_kind = Instr_Trace instr\<rparr>"
 abbreviation "fetch_trace t \<equiv> \<lparr>trace = t, trace_kind = Fetch_Trace\<rparr>"
@@ -350,7 +350,7 @@ lemma load_mem_axiomE:
     and "\<not>translation_event_at_idx ISA i t"
     and "i < n"
   obtains c' vaddr
-  where "cap_derivable CC (initial_caps \<union> available_caps CC ISA i t) c'"
+  where "cap_derivable CC (sealed_clear_global ISA) (initial_caps \<union> available_caps CC ISA i t) c'"
     and "is_tagged_method CC c'"
     and "is_sealed_method CC c' \<longrightarrow> is_indirect_sentry CC c' \<and> unseal_method CC c' \<in> trace_invokes_indirect_caps ISA t"
     and "translate_address ISA vaddr (if is_fetch_trace t then Fetch else Load) (take i (trace t)) = Some paddr"
@@ -367,7 +367,7 @@ lemma store_cap_reg_axiomE:
     and "writes_to_reg_at_idx i t = Some r"
     and "c \<in> writes_reg_caps_at_idx CC ISA i t"
     and "i < n"
-  obtains (Derivable) "cap_derivable CC (initial_caps \<union> available_caps CC ISA i t) c"
+  obtains (Derivable) "cap_derivable CC (sealed_clear_global ISA) (initial_caps \<union> available_caps CC ISA i t) c"
   | (Ex) "trace_raises_ex ISA t" and "r \<in> PCC ISA"
     and "c \<in>  exception_targets_at_idx ISA i t"
   | (Invoked_Code_Cap) "is_invoked_code_cap_at_idx CC ISA c t i" and "r \<in> PCC ISA"
@@ -387,7 +387,7 @@ abbreviation "translation_assms_trace t \<equiv> \<forall>e \<in> set t. transla
 
 end
 
-locale Capability_Invariant_ISA = Capability_ISA CC ISA initial_caps + Capabilities_Invariant CC cap_invariant
+locale Capability_Invariant_ISA = Capability_ISA CC ISA initial_caps + Capabilities_Invariant CC "sealed_clear_global ISA" cap_invariant
   for CC :: "'cap Capability_class"
   and ISA :: "('cap, 'abort, 'barrier, 'cache_op, 'fault, 'tlb_op, 'tstart, 'tend, 'mem_acc, 'pa::len, 'addr_space, 'regval, 'instr, 'e) isa"
   and initial_caps :: "'cap set"

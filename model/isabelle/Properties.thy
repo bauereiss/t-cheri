@@ -236,6 +236,9 @@ inductive_set reachable_caps :: "'regs sequential_state \<Rightarrow> 'cap set" 
       get_obj_type_method CC c' = get_cursor_method CC c'';
       get_cursor_method CC c'' \<in> get_mem_region CC c''\<rbrakk> \<Longrightarrow>
      clear_global_unless CC (is_global_method CC c'') (unseal_method CC c') \<in> reachable_caps s"
+| SealedClearGlobal:
+    "\<lbrakk>c' \<in> reachable_caps s; is_tagged_method CC c'; is_sealed_method CC c'; sealed_clear_global ISA\<rbrakk> \<Longrightarrow>
+     clear_global_method CC c' \<in> reachable_caps s"
 
 lemma derivable_subseteq_reachableI:
   assumes "C \<subseteq> reachable_caps s"
@@ -292,6 +295,9 @@ where
       get_obj_type_method CC c' = get_cursor_method CC c'';
       get_cursor_method CC c'' \<in> get_mem_region CC c''\<rbrakk> \<Longrightarrow>
      clear_global_unless CC (is_global_method CC c'') (unseal_method CC c') \<in> reachable_caps_plus C s"
+| SealedClearGlobal:
+    "\<lbrakk>c' \<in> reachable_caps_plus C s; is_tagged_method CC c'; is_sealed_method CC c'; sealed_clear_global ISA\<rbrakk> \<Longrightarrow>
+     clear_global_method CC c' \<in> reachable_caps_plus C s"
 
 lemma plus_subset_reachable_caps_plus:
   "C \<subseteq> reachable_caps_plus C s"

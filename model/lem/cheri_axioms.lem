@@ -38,6 +38,9 @@ type isa 'cap 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'p
         (Section C.9.2 of CHERI ISAv8) *)
      indirect_pair_sentry_code_offset : nat;
      indirect_pair_sentry_data_offset : nat;
+     (* Whether the global flag of sealed capabilities may be cleared
+        (see cap_derivable_bounded) *)
+     sealed_clear_global : bool;
      trace_raises_ex : isa_trace 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval 'instr -> bool;
      trace_has_assertion_failure : isa_trace 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval 'instr -> bool;
      exception_targets : set 'regval -> set 'cap;
@@ -242,7 +245,7 @@ let store_cap_mem_axiom ISA initial_caps n t =
      (i < n && writes_mem_cap_at_idx i t = Just (addr, sz, c))
      -->
      (* Only store monotonically derivable capabilities to memory *)
-     (cap_derivable (initial_caps union available_caps ISA i t) c))
+     (cap_derivable ISA.sealed_clear_global (initial_caps union available_caps ISA i t) c))
 
 val is_invoked_pair_code_cap_at_idx : forall 'cap 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval 'instr 'e. Capability 'cap, SetType 'cap, Eq 'cap, Size 'pa => isa 'cap 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval 'instr 'e -> 'cap -> isa_trace 'abort 'barrier 'cache_op 'fault 'tlb_op 'tstart 'tend 'mem_acc 'pa 'addr_space 'regval 'instr -> nat -> bool
 let is_invoked_pair_code_cap_at_idx ISA c t i =
@@ -338,7 +341,7 @@ let store_cap_reg_axiom ISA initial_caps n t =
      (i < n && writes_to_reg_at_idx i t = Just r && c IN (writes_reg_caps_at_idx ISA i t))
      -->
      (* Only store monotonically derivable capabilities to registers *)
-     (cap_derivable (initial_caps union available_caps ISA i t) c ||
+     (cap_derivable ISA.sealed_clear_global (initial_caps union available_caps ISA i t) c ||
      (* ... or perform one of the following non-monotonic register writes: *)
      (* Exception *)
      (ISA.trace_raises_ex t && c IN exception_targets_at_idx ISA i t && r IN ISA.PCC) ||
@@ -355,7 +358,7 @@ let idc_write_axiom' ISA initial_caps n t =
   (forall i c idc.
      (i < n && writes_to_reg_at_idx i t = Just idc && idc IN ISA.IDC && c IN (writes_reg_caps_at_idx ISA i t))
      -->
-     (cap_derivable (initial_caps union available_caps ISA i t) c ||
+     (cap_derivable ISA.sealed_clear_global (initial_caps union available_caps ISA i t) c ||
       (exists cc. trace_writes_pcc_caps ISA t = {cc} && (is_tagged cc --> cc IN trace_invokes_code_caps ISA t))))
 
 (* Another property with a similar goal to the previous one, but stronger in a
@@ -398,7 +401,7 @@ let load_mem_axiom ISA initial_caps n t =
      -->
      (* Only perform memory loads (outside address translation) with a suitable authorising capability *)
      (exists c' vaddr.
-        cap_derivable (initial_caps union available_caps ISA i t) c' && is_tagged c' &&
+        cap_derivable ISA.sealed_clear_global (initial_caps union available_caps ISA i t) c' && is_tagged c' &&
         c' IN ISA.trace_load_auth_caps t &&
         (is_sealed c' --> is_indirect_sentry c' && unseal c' IN trace_invokes_indirect_caps ISA t) &&
         ISA.translate_address vaddr (if is_fetch_trace t then Fetch else Load) (take i t.trace) = Just paddr &&
@@ -436,7 +439,7 @@ let store_mem_axiom ISA initial_caps n t =
      -->
      (* Only perform memory stores (outside address translation) with a suitable authorising capability *)
      (exists c' vaddr.
-        cap_derivable (initial_caps union available_caps ISA i t) c' && is_tagged c' && not (is_sealed c') &&
+        cap_derivable ISA.sealed_clear_global (initial_caps union available_caps ISA i t) c' && is_tagged c' && not (is_sealed c') &&
         ISA.translate_address vaddr Store (take i t.trace) = Just paddr &&
         vaddr IN get_mem_region c' &&
         Set.fromList (address_range vaddr sz) subset (get_mem_region c') &&

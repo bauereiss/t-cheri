@@ -37,7 +37,12 @@ let format_lemma l =
   ^ "\n"
   ^ (if l.using = [] then "" else "  using " ^ String.concat " " l.using ^ "\n")
   ^ (if l.unfolding = [] then "" else "  unfolding " ^ String.concat " " l.unfolding ^ "\n")
-  ^ (if l.proof = "sorry" then "  sorry" else "  by " ^ l.proof)
+  (* Structured proofs (e.g. from overrides) are emitted as they are *)
+  ^ ( if l.proof = "sorry" then "  sorry"
+      else if String.starts_with ~prefix:"proof" l.proof || String.starts_with ~prefix:"apply" l.proof then
+        "  " ^ l.proof
+      else "  by " ^ l.proof
+    )
   ^ "\n"
 
 let apply_override o l =

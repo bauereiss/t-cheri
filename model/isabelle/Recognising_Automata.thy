@@ -2481,6 +2481,64 @@ lemmas traces_enabled_catch_early_return_split_base[traces_enabled_split] =
   result.split[where P = "\<lambda>m. traces_enabled (catch_early_return m) s" for s]
   bool.split[where P = "\<lambda>m. traces_enabled (catch_early_return m) s" for s]
 
+lemmas early_returns_enabled_split_base[traces_enabled_split] =
+  option.split[where P = "\<lambda>m. early_returns_enabled m s" for s]
+  prod.split[where P = "\<lambda>m. early_returns_enabled m s" for s]
+  sum.split[where P = "\<lambda>m. early_returns_enabled m s" for s]
+  result.split[where P = "\<lambda>m. early_returns_enabled m s" for s]
+  bool.split[where P = "\<lambda>m. early_returns_enabled m s" for s]
+
+text \<open>Loops with \<open>untilM\<close>, given a proof of termination (the Sail library defines \<open>untilM\<close>
+  without one).\<close>
+
+lemma early_returns_enabled_untilM:
+  assumes "untilM_dom (vars, cond, body)"
+    and body: "\<And>vars s. early_returns_enabled (body vars) s"
+    and cond: "\<And>vars s. early_returns_enabled (cond vars) s"
+  shows "early_returns_enabled (untilM vars cond body) s"
+proof -
+  have "untilM_dom (vars, cond', body') \<Longrightarrow> cond' = cond \<Longrightarrow> body' = body \<Longrightarrow>
+        early_returns_enabled (untilM vars cond' body') s" for vars cond' body' s
+  proof (induction arbitrary: s rule: untilM.pinduct)
+    case (1 vars cond' body')
+    have dom: "untilM_dom (vars, cond, body)"
+      using 1(1,3,4)
+      by simp
+    show ?case
+      unfolding 1(3,4) untilM.psimps[OF dom]
+      using body cond 1(2) 1(3,4)
+      by (intro early_returns_enabled_bind early_returns_enabled_if early_returns_enabled_return)
+         auto
+  qed
+  then show ?thesis
+    using assms(1)
+    by blast
+qed
+
+lemma traces_enabled_untilM:
+  assumes "untilM_dom (vars, cond, body)"
+    and body: "\<And>vars s. traces_enabled (body vars) s"
+    and cond: "\<And>vars s. traces_enabled (cond vars) s"
+  shows "traces_enabled (untilM vars cond body) s"
+proof -
+  have "untilM_dom (vars, cond', body') \<Longrightarrow> cond' = cond \<Longrightarrow> body' = body \<Longrightarrow>
+        traces_enabled (untilM vars cond' body') s" for vars cond' body' s
+  proof (induction arbitrary: s rule: untilM.pinduct)
+    case (1 vars cond' body')
+    have dom: "untilM_dom (vars, cond, body)"
+      using 1(1,3,4)
+      by simp
+    show ?case
+      unfolding 1(3,4) untilM.psimps[OF dom]
+      using body cond 1(2) 1(3,4)
+      by (intro traces_enabled_bind traces_enabled_if non_cap_exp_return[THEN non_cap_exp_traces_enabledI])
+         auto
+  qed
+  then show ?thesis
+    using assms(1)
+    by blast
+qed
+
 method traces_enabled_foreachM_intro uses assms simp =
   (match conclusion in \<open>traces_enabled (foreachM _ _ _) _\<close> \<Rightarrow>
      \<open>match assms in Rs_acc: \<open>Rs \<subseteq> accessible_regs _\<close> for Rs \<Rightarrow>

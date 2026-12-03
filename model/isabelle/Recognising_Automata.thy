@@ -2489,15 +2489,21 @@ lemmas early_returns_enabled_split_base[traces_enabled_split] =
   bool.split[where P = "\<lambda>m. early_returns_enabled m s" for s]
 
 text \<open>Loops with \<open>untilM\<close>, given a proof of termination (the Sail library defines \<open>untilM\<close>
-  without one).\<close>
+  without one) and an invariant on the loop variables and the automaton state, e.g. for the
+  bounds of a loop index and for facts about the capabilities authorising memory accesses.\<close>
 
-lemma early_returns_enabled_untilM:
+lemma early_returns_enabled_untilM_inv:
   assumes "untilM_dom (vars, cond, body)"
-    and body: "\<And>vars s. early_returns_enabled (body vars) s"
-    and cond: "\<And>vars s. early_returns_enabled (cond vars) s"
+    and "Inv vars s"
+    and body: "\<And>vars s. Inv vars s \<Longrightarrow> early_returns_enabled (body vars) s"
+    and cond: "\<And>vars s t vars'. Inv vars s \<Longrightarrow> Run (body vars) t vars' \<Longrightarrow> inv_trace_assms s t \<Longrightarrow>
+                 early_returns_enabled (cond vars') (run s t)"
+    and step: "\<And>vars s t vars' t'. Inv vars s \<Longrightarrow> Run (body vars) t vars' \<Longrightarrow> inv_trace_assms s t \<Longrightarrow>
+                 Run (cond vars') t' False \<Longrightarrow> inv_trace_assms (run s t) t' \<Longrightarrow>
+                 Inv vars' (run (run s t) t')"
   shows "early_returns_enabled (untilM vars cond body) s"
 proof -
-  have "untilM_dom (vars, cond', body') \<Longrightarrow> cond' = cond \<Longrightarrow> body' = body \<Longrightarrow>
+  have "untilM_dom (vars, cond', body') \<Longrightarrow> cond' = cond \<Longrightarrow> body' = body \<Longrightarrow> Inv vars s \<Longrightarrow>
         early_returns_enabled (untilM vars cond' body') s" for vars cond' body' s
   proof (induction arbitrary: s rule: untilM.pinduct)
     case (1 vars cond' body')
@@ -2506,22 +2512,27 @@ proof -
       by simp
     show ?case
       unfolding 1(3,4) untilM.psimps[OF dom]
-      using body cond 1(2) 1(3,4)
+      using 1(2) 1(3-5) body cond step
       by (intro early_returns_enabled_bind early_returns_enabled_if early_returns_enabled_return)
          auto
   qed
   then show ?thesis
-    using assms(1)
+    using assms(1,2)
     by blast
 qed
 
-lemma traces_enabled_untilM:
+lemma traces_enabled_untilM_inv:
   assumes "untilM_dom (vars, cond, body)"
-    and body: "\<And>vars s. traces_enabled (body vars) s"
-    and cond: "\<And>vars s. traces_enabled (cond vars) s"
+    and "Inv vars s"
+    and body: "\<And>vars s. Inv vars s \<Longrightarrow> traces_enabled (body vars) s"
+    and cond: "\<And>vars s t vars'. Inv vars s \<Longrightarrow> Run (body vars) t vars' \<Longrightarrow> inv_trace_assms s t \<Longrightarrow>
+                 traces_enabled (cond vars') (run s t)"
+    and step: "\<And>vars s t vars' t'. Inv vars s \<Longrightarrow> Run (body vars) t vars' \<Longrightarrow> inv_trace_assms s t \<Longrightarrow>
+                 Run (cond vars') t' False \<Longrightarrow> inv_trace_assms (run s t) t' \<Longrightarrow>
+                 Inv vars' (run (run s t) t')"
   shows "traces_enabled (untilM vars cond body) s"
 proof -
-  have "untilM_dom (vars, cond', body') \<Longrightarrow> cond' = cond \<Longrightarrow> body' = body \<Longrightarrow>
+  have "untilM_dom (vars, cond', body') \<Longrightarrow> cond' = cond \<Longrightarrow> body' = body \<Longrightarrow> Inv vars s \<Longrightarrow>
         traces_enabled (untilM vars cond' body') s" for vars cond' body' s
   proof (induction arbitrary: s rule: untilM.pinduct)
     case (1 vars cond' body')
@@ -2530,14 +2541,28 @@ proof -
       by simp
     show ?case
       unfolding 1(3,4) untilM.psimps[OF dom]
-      using body cond 1(2) 1(3,4)
+      using 1(2) 1(3-5) body cond step
       by (intro traces_enabled_bind traces_enabled_if non_cap_exp_return[THEN non_cap_exp_traces_enabledI])
          auto
   qed
   then show ?thesis
-    using assms(1)
+    using assms(1,2)
     by blast
 qed
+
+lemma early_returns_enabled_untilM:
+  assumes "untilM_dom (vars, cond, body)"
+    and "\<And>vars s. early_returns_enabled (body vars) s"
+    and "\<And>vars s. early_returns_enabled (cond vars) s"
+  shows "early_returns_enabled (untilM vars cond body) s"
+  by (rule early_returns_enabled_untilM_inv[where Inv = "\<lambda>_ _. True"]) (use assms in auto)
+
+lemma traces_enabled_untilM:
+  assumes "untilM_dom (vars, cond, body)"
+    and "\<And>vars s. traces_enabled (body vars) s"
+    and "\<And>vars s. traces_enabled (cond vars) s"
+  shows "traces_enabled (untilM vars cond body) s"
+  by (rule traces_enabled_untilM_inv[where Inv = "\<lambda>_ _. True"]) (use assms in auto)
 
 method traces_enabled_foreachM_intro uses assms simp =
   (match conclusion in \<open>traces_enabled (foreachM _ _ _) _\<close> \<Rightarrow>

@@ -52,6 +52,16 @@ let apply_override o l =
     | (_, using, _, _) -> using
   in *)
   let using = Option.value ~default:l.using o.using_override in
+  (* If the override adds the first assumptions of a lemma whose generated proof is kept, pass them to
+     the proof method of the generated proof *)
+  let proof =
+    match o.proof_override with
+    | Some proof -> proof
+    | None ->
+        if l.assms = [] && o.assms_override = None && o.extra_assms <> [] then
+          Str.global_replace (Str.regexp_string "traces_enabledI)") "traces_enabledI assms: assms)" l.proof
+        else l.proof
+  in
   {
     name = Option.value ~default:l.name o.name_override;
     attrs = Option.value ~default:l.attrs o.attrs_override;
@@ -59,5 +69,5 @@ let apply_override o l =
     stmts = Option.value ~default:l.stmts o.stmts_override;
     using;
     unfolding = Option.value ~default:l.unfolding o.unfolding_override;
-    proof = Option.value ~default:l.proof o.proof_override;
+    proof;
   }

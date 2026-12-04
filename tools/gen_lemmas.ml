@@ -424,7 +424,7 @@ let traces_enabled_lemma mem for_fetch isa id =
     then ["{" ^ String.concat ", " cap_reg_names ^ "} \\<subseteq> accessible_regs s"]
     else []
   in
-  let tracked_regs_read = IdSet.inter isa.tracked_regs f.trans_regs_read in
+  let tracked_regs_read = IdSet.inter isa.unwritten_assm_regs f.trans_regs_read in
   let tracked_assm =
     if IdSet.is_empty tracked_regs_read || mem then []
     else ["{" ^ String.concat ", " (reg_names_of tracked_regs_read) ^ "} \\<subseteq> unwritten_tracked_regs s"]

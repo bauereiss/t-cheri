@@ -23,6 +23,8 @@ type isa = {
   read_privileged_regs : IdSet.t;
   write_privileged_regs : IdSet.t;
   tracked_regs : IdSet.t;
+  (* Tracked registers whose reads get an [unwritten_tracked_regs] assumption (default: all) *)
+  unwritten_assm_regs : IdSet.t;
   read_exception_regs : IdSet.t;
   write_exception_regs : IdSet.t;
   system_access_checks : IdSet.t;
@@ -283,6 +285,7 @@ let load_isa ?isa_thy ~ctx file ast type_env effect_info =
   let skip_lemmas = Bindings.map to_string_set (optional_bindings (member "skip_lemmas" arch)) in
   let add_fun_skip f lemmas skips = if StringSet.mem "all" lemmas then IdSet.add f skips else skips in
   let skip_funs = Bindings.fold add_fun_skip skip_lemmas (optional_idset (member "skips" arch)) in
+  let tracked_regs = optional_idset (member "tracked_regs" arch) in
   {
     name = to_string (member "name" arch);
     ast;
@@ -293,7 +296,8 @@ let load_isa ?isa_thy ~ctx file ast type_env effect_info =
     cap_regs;
     read_privileged_regs = optional_idset (member "read_privileged_regs" arch);
     write_privileged_regs = optional_idset (member "write_privileged_regs" arch);
-    tracked_regs = optional_idset (member "tracked_regs" arch);
+    tracked_regs;
+    unwritten_assm_regs = Option.value ~default:tracked_regs (to_option to_idset (member "unwritten_assm_regs" arch));
     read_exception_regs = optional_idset (member "read_exception_regs" arch);
     write_exception_regs = optional_idset (member "write_exception_regs" arch);
     system_access_checks = optional_idset (member "system_access_checks" arch);
